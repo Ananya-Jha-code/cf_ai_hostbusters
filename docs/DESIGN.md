@@ -1,0 +1,559 @@
+# HostBusters: Design
+
+|        |                                     |
+| ------ | ----------------------------------- |
+| Repo   | `cf_ai_hostbusters`                 |
+| Status | Draft v0.1, written before any code |
+| Date   | 2026-11-30                          |
+| Author | Ananya Jha                          |
+
+An AIChatAgent that sweeps a SaaS provider's list of custom hostnames, finds the ones customers have abandoned, shows the evidence, and releases them after a human approves. Code decides what is stale and what may be released. The model explains findings and calls tools.
+
+Items marked **VERIFY** are assumptions a spike must confirm before code depends on them. They are listed together in section 18.
+
+---
+
+## 1. Problem
+
+A SaaS provider on Cloudflare for SaaS registers each customer's domain as a _custom hostname_ in the provider's zone. When a customer leaves, that registration should be removed. Often it is not.
+
+Three facts from Cloudflare's documentation make a leftover hostname harmful. Numbers in square brackets point to the reference list in section 22.
+
+1. **A leftover hostname wins.** For an exact hostname match, a provider's custom hostname takes priority over the DNS records in the domain owner's own Cloudflare zone [2].
+2. **Automatic cleanup is conditional.** If the customer's domain is on Cloudflare and they repoint their CNAME away, the hostname moves to `Moved` and is deleted after seven days [1][3]. For a domain that is not on Cloudflare, nothing is automatic and the provider must delete it [1].
+3. **The docs put removal on the provider.** The same page warns that if a churned customer changes their DNS target and the provider has not removed the hostname, it "will continue to route to your service". It tells providers they should remove churned hostnames but not how to find them [1].
+
+The result is visible in public. Since October 2026 the Cloudflare community forum has carried a steady run of posts from domain owners who moved away from a website builder and still see the old host's page on their own domain [23]. The owner cannot clear the old registration. Only the former provider or Cloudflare support can.
+
+The underlying fault is a disagreement between two systems. The provider's own records say the customer is gone. Cloudflare's hostname store says the hostname is active. Nothing reconciles them.
+
+## 2. Scope
+
+HostBusters is that reconciler, run by the provider. For every hostname in the provider's list it answers:
+
+> Does this customer still exist, and does traffic for this hostname still come to us? If the two answers disagree, what should happen?
+
+**Goals**
+
+1. Classify every hostname from real evidence, on a schedule.
+2. Separate the two dangerous cases: hostnames we hold for customers who left, and live customers whose DNS has broken.
+3. Release stale hostnames only after approval, a grace period, and a fresh re-check.
+4. Keep a complete audit trail of evidence, decisions and actions.
+5. Keep the model out of every decision.
+
+**Two failure modes, both treated as serious**
+
+| Mistake                                              | Consequence                                                            |
+| ---------------------------------------------------- | ---------------------------------------------------------------------- |
+| Releasing a hostname that a live customer still uses | That customer's site goes down                                         |
+| Keeping a hostname for a customer who left           | We keep capturing traffic for a domain that is no longer ours to serve |
+
+Every rule in this document is written to avoid the first while fixing the second.
+
+**Honest limits**
+
+- In manual mode the tool sees public DNS only. A customer who proxies through their own Cloudflare zone hides the CNAME, so some hostnames can only be classified as "cannot tell".
+- The tool cannot see inside Cloudflare. It cannot explain why a hostname did not move to `Moved`; it can only show that it should be released.
+
+Section 20 lists what is out of scope.
+
+## 3. Actors
+
+| Actor    | Who                                                         | Reaches the server via                       |
+| -------- | ----------------------------------------------------------- | -------------------------------------------- |
+| user     | The operator in the browser                                 | REST v1, `@callable` methods on `SweepAgent` |
+| model    | Llama 3.3 70B inside the chat loop                          | Tools only                                   |
+| schedule | The agent's own timers                                      | `schedule()` callbacks                       |
+| system   | Rules engine, `CheckWorkflow`, `ReleaseWorkflow`, reconcile | Internal RPC                                 |
+
+## 4. Demo flow
+
+1. Paste a list of hostnames with each customer's status, and set the provider's CNAME target.
+2. Start a sweep. Each row gets a class: `healthy`, `drifted`, `suspect`, `abandoned` or `captive`.
+3. Ask in chat: "which hostnames should we release, and why?" The agent answers from stored evidence, by finding code.
+4. Ask for a release. The agent can only show a card. Click **Approve** on it.
+5. The grace period runs (shortened and labelled in demo mode). The hostname is re-checked, released, and verified.
+6. Change a DNS record on a test hostname mid-demo and run the sweep again to watch its class change.
+
+## 5. Architecture
+
+```
+Browser (React: chat panel + hostname table + sweep summary)
+   |  REST /api/v1/*          WebSocket /agents/*
+   v
+Worker router: signed cookie, Origin check, body size cap, server-derived agent name
+   |
+   v
+SweepAgent        Durable Object, one per visitor (extends AIChatAgent)
+   |   SQLite: settings, hostnames, checks, events, sweeps, dns_cache (+ chat history)
+   |   schedule(): daily sweep, grace timers, reconcile
+   |   streamText() with tools  -------------------------> Workers AI (Llama 3.3 70B)
+   |
+   |  runWorkflow("CHECK_WORKFLOW", ...)        runWorkflow("RELEASE_WORKFLOW", ...)
+   v                                            v
+CheckWorkflow  (one short run per hostname)   ReleaseWorkflow  (one short run per release)
+   collect evidence --> cloudflare-dns.com       re-check with fresh evidence
+   evaluate rules (pure function)                release through the inventory adapter
+   agent.recordCheck(...)                        verify, then agent.recordRelease(...)
+                         \                      /
+                          Inventory adapter (section 8)
+                          manual: HostBusters' own table
+                          cloudflare: Custom Hostnames API on one real zone
+```
+
+| Assignment requirement  | Where it is met                                                                                                |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------- |
+| LLM                     | Llama 3.3 70B on Workers AI (`@cf/meta/llama-3.3-70b-instruct-fp8-fast`), which supports function calling [22] |
+| Workflow / coordination | `CheckWorkflow` and `ReleaseWorkflow` [16]; `SweepAgent` for scheduling [17], fan-out and reconcile            |
+| User input via chat     | React chat over WebSocket (`useAgentChat`) [14][15]                                                            |
+| Memory or state         | Durable Object SQLite [13][20]: hostnames, evidence history, sweeps, audit events, chat history                |
+
+**Why workflows are short and timers live in the agent.** A check or a release needs durable steps and retries. The wait between them (a day between sweeps, a week of grace) needs only a timer. The agent's `schedule()` persists to SQLite and survives restarts [17]. Workflow instance state is retained for 3 days on the Workers Free plan [18], so correctness should not depend on an instance that sleeps for a week.
+
+## 6. The classification
+
+Two independent facts are established for each hostname.
+
+**Customer status** comes from the provider's own records: `active`, `churned` or `unknown`. It is an input. HostBusters never infers it.
+
+**Routes to us** is derived from evidence (section 12): `yes`, `no` or `cannot_tell`.
+
+| Customer status | Routes to us             | Class       | Meaning                                              | Action                             |
+| --------------- | ------------------------ | ----------- | ---------------------------------------------------- | ---------------------------------- |
+| active          | yes                      | `healthy`   | Normal                                               | None                               |
+| active          | no                       | `drifted`   | A live customer's DNS has broken or they are leaving | Notify. Never proposed for release |
+| active          | cannot_tell              | `healthy`   | No evidence of a problem                             | None                               |
+| churned         | no                       | `abandoned` | Customer left and traffic left                       | Propose release                    |
+| churned         | yes                      | `captive`   | Customer left but we still receive their traffic     | Propose release, highest priority  |
+| churned         | cannot_tell              | `abandoned` | Customer left; routing unknown                       | Propose release                    |
+| unknown         | no, for 7 days or more   | `suspect`   | Nobody is using it and nobody owns it in our records | Propose release, needs review      |
+| unknown         | no, for less than 7 days | `watching`  | Too early to say                                     | Re-check                           |
+| unknown         | yes or cannot_tell       | `healthy`   | No evidence of a problem                             | None                               |
+
+`captive` is the case behind the forum posts: the provider's records say the customer is gone, and the registration keeps pulling in the domain's traffic.
+
+## 7. Hostname state machine
+
+States: `unknown`, `healthy`, `watching`, `drifted`, `suspect`, `abandoned`, `captive`, `approved`, `releasing`, `released`, `kept`.
+
+`released` is terminal. Importing the same hostname again creates a new row with a new generation.
+
+| From                               | To                                                                  | Who         | Condition                                                                                                                                      |
+| ---------------------------------- | ------------------------------------------------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| (none)                             | `unknown`                                                           | user, model | Valid hostname, under quota, no live row for it                                                                                                |
+| any class state                    | `healthy`, `watching`, `drifted`, `suspect`, `abandoned`, `captive` | system      | A check for the current generation was recorded; class from section 6                                                                          |
+| `suspect`, `abandoned`, `captive`  | `approved`                                                          | user        | Approve click (`@callable`) or REST with `If-Match`. Sets `release_after` to now plus the grace period                                         |
+| `approved`                         | `healthy`, `drifted`                                                | system      | A re-check during grace finds customer status `active` or routing restored for a non-churned customer. The approval is cancelled automatically |
+| `approved`                         | previous class                                                      | user        | Cancel click                                                                                                                                   |
+| `approved`                         | `releasing`                                                         | system      | `release_after` has passed and the final re-check still gives a releasable class                                                               |
+| `releasing`                        | `released`                                                          | system      | The adapter confirms the hostname is gone                                                                                                      |
+| `releasing`                        | `approved`                                                          | system      | The adapter failed after all retries; reconcile will try again                                                                                 |
+| any except `releasing`, `released` | `kept`                                                              | user        | "Keep" with a review date. Suppresses proposals until then                                                                                     |
+| `kept`                             | `unknown`                                                           | schedule    | Review date reached                                                                                                                            |
+
+Every other change is rejected with 409 `invalid-transition`.
+
+One function enforces the table:
+
+```ts
+transition(row, to, actor, expected: { generation, state, version }): Result
+```
+
+- **Compare-and-set** on `(generation, state, version)`. A stale caller changes nothing.
+- **Version** is bumped on every accepted change and is the row's ETag.
+- **One `events` row** is written in the same SQL transaction, with the evidence snapshot id.
+- **The model actor** can create an `unknown` row and nothing else. It has no path to `approved`, `releasing`, `released` or `kept`.
+
+**Generation.** Each requested check gets a new generation. Workflow params, check rows and release attempts carry it, and every write compares it. A late step from an older run exits without writing.
+
+**Releasable classes** are `suspect`, `abandoned` and `captive`. `drifted` is never releasable, whatever anyone asks.
+
+## 8. Inventory adapter
+
+Where hostnames come from, and what "release" does, sits behind one interface so the rest of the system does not care.
+
+```ts
+interface Inventory {
+  list(cursor?): Promise<{ items: InventoryItem[]; next?: string }>;
+  release(item, generation): Promise<"released" | "already_gone">;
+  confirmGone(item): Promise<boolean>;
+}
+```
+
+| Adapter      | Source                                     | `release` does                                                                                                       | Used for                                       |
+| ------------ | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| `manual`     | Rows pasted or imported by the operator    | Marks the row released in HostBusters' own table. Reported as `simulated: true` in the API and "Simulated" in the UI | The public demo; milestones 1 to 4             |
+| `cloudflare` | List Custom Hostnames on one real zone [8] | `DELETE` on the custom hostname, which also deletes its certificates [1][8]                                          | A real zone owned by the deployer; milestone 5 |
+
+- In `cloudflare` mode the API token is a wrangler secret for a single zone. The API reference lists `SSL and Certificates Read` or `SSL and Certificates Write` as the accepted permissions for listing custom hostnames [8][9]. Spike E confirms what delete needs. Visitors never supply tokens.
+- `release` is safe to repeat: a second delete of a hostname that is already gone returns `already_gone`, which counts as success.
+- In `cloudflare` mode the adapter also supplies Cloudflare's own `status` for each hostname (for example `active`, `pending`, `moved`) [3], used as evidence in section 12.
+
+## 9. Durable Object
+
+**SweepAgent** (extends `AIChatAgent` [15]), one per visitor.
+
+- Its name is derived on the server from the signed visitor cookie (HMAC, secret in env). The router ignores any agent name the client sends and returns 403 on a mismatch.
+- It is always addressed by name, never by a raw Durable Object id. Workflow callbacks find the originating agent again with `getAgentByName(...)`, and since agents 0.25 a raw id from `newUniqueId()` or `idFromString()` fails its first RPC.
+- Class names must survive bundling. The SDK routes workflow callbacks by `constructor.name`, so the build must keep class names (the `keepNames` option). Spike C checks this for the Vite build.
+- It owns settings, hostname rows, checks, sweeps, events, DNS cache and chat history.
+- RPC for workflows: `getInputs`, `recordCheck`, `recordDnsError`, `beginRelease`, `recordRelease`, `recordReleaseFailure`.
+- `@callable` for the browser: `approveRelease(id, etag)`, `cancelRelease(id, etag)`, `keep(id, etag, until)`.
+
+## 10. SQL (SweepAgent SQLite)
+
+```sql
+settings(id PK CHECK (id = 1), saas_target, apex_ips_json, grace_days_abandoned,
+         grace_days_captive, demo_mode, inventory_source, updated_at)
+
+hostnames(id PK, hostname, generation, state, version, customer_ref, customer_status,
+          routes_to_us, not_routing_since, release_after, kept_until,
+          inventory_ref, consecutive_dns_errors, last_checked_at, created_at, updated_at)
+  UNIQUE (hostname) WHERE state <> 'released'  -- import: one live row per hostname
+  INDEX (created_at, id)                       -- list: cursor paging
+  INDEX (state, last_checked_at)               -- sweep and reconcile: what is due or stuck
+  INDEX (release_after) WHERE state = 'approved' -- grace timers
+
+checks(id PK, hostname_id, generation, sweep_id, started_at, finished_at, outcome,
+       class, evidence_json, findings_json)
+  UNIQUE (hostname_id, generation)             -- a generation is recorded at most once
+  INDEX (hostname_id, started_at)              -- history and pruning
+
+sweeps(id PK, started_at, finished_at, requested_by, total, checked, by_class_json, halted_reason)
+  INDEX (started_at)                           -- latest sweep; summaries
+
+events(id INTEGER PK, hostname_id, generation, from_state, to_state, actor, reason, check_id, at)
+  INDEX (hostname_id, id)                      -- timeline for one hostname; audit tests
+
+dns_cache(name, rrtype, answer_json, fetched_at, expires_at, PRIMARY KEY (name, rrtype))
+  INDEX (expires_at)                           -- evict expired answers
+```
+
+The SDK also keeps its own tables in the same database. One matters here: `runWorkflow()` writes a row to `cf_agents_workflows` for every run it starts (instance id, binding name, status, metadata). HostBusters reads it only to debug; `checks` and `events` stay the record of truth.
+
+Limits live in `src/config/limits.ts`: 200 hostnames per visitor, 30 stored checks per hostname, 5 checks running at once, 10 hostnames per approval action. The lookup budget per check in section 12 keeps one check well under the Workers Free limit of 50 subrequests per request [19].
+
+## 11. REST API v1
+
+All routes are under `/api/v1` and scoped to the cookie's visitor. State-changing requests require a same-origin `Origin` header.
+
+| Method   | Path                               | Notes                                                                                                                                             |
+| -------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET, PUT | `/settings`                        | Target, apex IPs, grace periods. `PUT` requires `If-Match` and resets every non-terminal hostname to `unknown`                                    |
+| POST     | `/hostnames:import`                | Up to 200 rows: `hostname`, optional `customer_ref`, `customer_status`. Upsert by hostname; a repeat import changes nothing that is already equal |
+| GET      | `/hostnames?state&limit&cursor`    | `{ items, next_cursor }`. Cursor is opaque                                                                                                        |
+| GET      | `/hostnames/{id}`                  | `ETag: "<id>.<version>"`. `If-None-Match` gives 304                                                                                               |
+| GET      | `/hostnames/{id}/checks`           | Cursor paged, with a diff against the previous check                                                                                              |
+| GET      | `/hostnames/{id}/events`           | Cursor paged                                                                                                                                      |
+| PATCH    | `/hostnames/{id}`                  | Change `customer_status` or `customer_ref`. `If-Match` required                                                                                   |
+| POST     | `/hostnames/{id}/check`            | Request one check. 202                                                                                                                            |
+| PUT      | `/hostnames/{id}/release-approval` | Approve. `If-Match` required (428 if missing, 412 if stale). Rejected unless the state is releasable                                              |
+| DELETE   | `/hostnames/{id}/release-approval` | Cancel during grace                                                                                                                               |
+| PUT      | `/hostnames/{id}/keep`             | Body: `until`. `If-Match` required                                                                                                                |
+| POST     | `/sweeps`                          | Start a sweep. 202 with the sweep id                                                                                                              |
+| GET      | `/sweeps/{id}`                     | Progress and counts by class                                                                                                                      |
+
+Errors are RFC 9457 `application/problem+json` [24]. Types: `invalid-hostname`, `not-found`, `quota-exceeded`, `invalid-transition`, `precondition-required`, `precondition-failed`, `rate-limited`, `invalid-cursor`, `forbidden`, `sweep-halted`.
+
+WebSocket `/agents/sweep-agent/{name}` carries chat and pushes the hostname summary and sweep progress to the UI through the SDK's state sync.
+
+## 12. Evidence
+
+All DNS lookups use Cloudflare's DNS over HTTPS resolver at `https://cloudflare-dns.com/dns-query`, sent as a `GET` with the header `accept: application/dns-json` [10][11].
+
+Cloudflare's docs warn that the JSON format has no formal RFC, is not guaranteed to stay stable, and that the DNS wireformat is recommended for critical use [11]. So the parser sits behind one small interface, is tested against recorded responses, and can be swapped for the wireformat without touching the rules. Spike A confirms how CNAME, A and NS answers are formatted today.
+
+Client limits (initial values): 3 s timeout, one retry on a network error or 5xx with jitter, 64 KB read cap, 12 lookups per check. Answers are cached for min(TTL, 60 s), SERVFAIL for at most 10 s, timeouts not at all. The final re-check before a release bypasses the cache.
+
+For hostname `H`:
+
+| #   | Evidence                                    | Source                    |
+| --- | ------------------------------------------- | ------------------------- |
+| 1   | `CNAME H`, following the chain up to 8 hops | DoH                       |
+| 2   | `A H` and `AAAA H`                          | DoH                       |
+| 3   | `NS` for the registrable domain of `H`      | DoH                       |
+| 4   | Cloudflare's `status` for the hostname [3]  | `cloudflare` adapter only |
+| 5   | Routing probe (below)                       | `cloudflare` adapter only |
+
+**Routing probe.** In `cloudflare` mode the provider's origin serves a fixed path, `/.well-known/hostbusters-probe`, that returns a per-deployment token. HostBusters requests that path on `H`. If the token comes back, traffic for `H` reaches us. If something else comes back, it does not. The idea follows Cloudflare's own HTTP ownership check, which requests a token at a `.well-known` path on the hostname [7]. This is the only evidence that still works when a customer proxies through their own Cloudflare zone and hides the CNAME. **VERIFY** in spike D that a request made from a Worker is routed the same way as a visitor's.
+
+**Deriving `routes_to_us`**, in order of precedence:
+
+1. Probe returned our token: `yes`. Probe returned anything else: `no`.
+2. Cloudflare status is `moved`: `no` [3].
+3. CNAME chain reaches `saas_target`: `yes`. Pointing DNS at the provider's target is how a custom hostname's traffic reaches the provider [4][5].
+4. `H` does not exist, or the CNAME chain ends elsewhere, or addresses fall outside Cloudflare's ranges and outside `apex_ips`: `no`. Cloudflare publishes its ranges as a page, text lists and an API [12]; they are cached for 24 hours with a bundled copy as fallback.
+5. Addresses match `apex_ips`: `yes`. Apex proxying gives a provider its own IPs for customers who cannot use a CNAME [6].
+6. Addresses are in Cloudflare's ranges with no visible CNAME: `cannot_tell`.
+
+`not_routing_since` is set the first time the answer is `no` and cleared when it is `yes`. The seven-day threshold in section 6 is measured from it, and mirrors Cloudflare's own seven-day `Moved` window [1][3].
+
+**Hostname normalization.** Trim, lowercase, strip a trailing dot, convert to punycode (UTS #46). At most 253 characters and 63 per label; letters, digits and hyphens with no hyphen at a label edge; at least two labels. IP literals, wildcards, reserved suffixes (`.test`, `.invalid`, `.example`, `.local`, `.internal`, `.localhost`) and bare public suffixes are refused.
+
+**DNS text is attacker controlled.** Record values are written by whoever controls the domain. Before they are stored or shown, control, zero-width and bidi characters are stripped and each string is capped at 255 characters.
+
+## 13. Findings
+
+Rules are pure functions from settings, inputs and evidence to findings:
+
+```text
+{ code, record, expected, observed, message }
+```
+
+| Code                      | When                                                                                                     |
+| ------------------------- | -------------------------------------------------------------------------------------------------------- |
+| `CNAME_TO_TARGET`         | The CNAME chain reaches `saas_target`                                                                    |
+| `CNAME_ELSEWHERE`         | The CNAME chain ends at a different name; `observed` holds it                                            |
+| `NO_CNAME_CLOUDFLARE_IPS` | No visible CNAME and addresses are in Cloudflare's ranges                                                |
+| `ADDRESS_ELSEWHERE`       | Addresses are outside Cloudflare's ranges and outside `apex_ips`                                         |
+| `APEX_IPS_MATCH`          | Addresses match the provider's `apex_ips`                                                                |
+| `NXDOMAIN`                | `H` does not exist                                                                                       |
+| `NS_CHANGED`              | The domain's nameservers differ from the previous check                                                  |
+| `PROBE_OURS`              | The routing probe returned our token                                                                     |
+| `PROBE_NOT_OURS`          | The routing probe returned something else                                                                |
+| `PROBE_FAILED`            | The routing probe timed out or errored; treated as no evidence                                           |
+| `CF_STATUS_MOVED`         | Cloudflare reports the hostname as `moved` [3]                                                           |
+| `CF_PENDING_TOO_LONG`     | Cloudflare has reported `pending` [3] for more than 30 days. The 30 days is this project's own threshold |
+| `NOT_ROUTING_FOR_DAYS`    | `not_routing_since` is set; `observed` holds the number of days                                          |
+| `CUSTOMER_CHURNED`        | The provider's record says the customer left                                                             |
+| `DNS_UNRESOLVABLE`        | Three consecutive checks ended in a DNS error                                                            |
+
+Findings are evidence. They carry no severity. The class comes only from `classify(customer_status, routes_to_us, not_routing_since)`, the table in section 6.
+
+A DNS failure never produces a class. The check is recorded as `dns_error`, the previous state is kept, and the check is retried.
+
+## 14. Workflows
+
+### CheckWorkflow
+
+`CheckWorkflow` extends `AgentWorkflow`, is started with `runWorkflow()`, and calls back into the agent over typed RPC [16].
+
+Params: `{ hostnameId, generation, sweepId? }`. Instance id: `${visitorId}-${hostnameId}-g${generation}`, so a duplicate start fails and is treated as "already running".
+
+`AgentWorkflow` is imported from `agents/workflows`. Inside a run, `this.agent` is a typed stub for the agent. The agent starts runs with:
+
+```ts
+runWorkflow<P>(workflowName: WorkflowName<Env>, params: P,
+               options?: { id?, metadata?, agentBinding?, retention? }): Promise<string>
+```
+
+A caller-chosen instance id is supported: the SDK passes `options.id` to `workflow.create({ id })` and only generates one when it is missing (checked in agents 0.34.1). **VERIFY** in spike C what a duplicate start does. The SDK does not catch the error itself, so we need to know what `workflow.create` throws when the id already exists, including for a finished instance that Workflows still retains, and whether a `cf_agents_workflows` row is left behind.
+
+| Step       | Does                                                                      | Safe to run twice because                                    |
+| ---------- | ------------------------------------------------------------------------- | ------------------------------------------------------------ |
+| `load`     | `getInputs`; exits if the row is gone, released, or the generation is old | Read only                                                    |
+| `collect`  | Evidence from section 12                                                  | Read only; step result is cached by name                     |
+| `evaluate` | Pure rules and `classify`                                                 | Deterministic                                                |
+| `record`   | `recordCheck(id, generation, evidence, findings, class)`                  | `UNIQUE (hostname_id, generation)` plus the generation guard |
+
+### ReleaseWorkflow
+
+Started by the agent when `release_after` passes. Params: `{ hostnameId, generation }`.
+
+| Step          | Does                                                                                       | Safe to run twice because                                        |
+| ------------- | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------- |
+| `load`        | Exits unless the state is `approved` for this generation                                   | Read only                                                        |
+| `final-check` | Fresh evidence with the cache bypassed; `classify`                                         | Read only                                                        |
+| `gate`        | If the class is no longer releasable, record the cancellation and exit                     | Compare-and-set; second run is a no-op                           |
+| `begin`       | `beginRelease`: compare-and-set `approved` to `releasing`                                  | Compare-and-set                                                  |
+| `release`     | `inventory.release(item, generation)`                                                      | A hostname already gone returns `already_gone`, which is success |
+| `verify`      | `inventory.confirmGone(item)`; in `cloudflare` mode also re-run the probe                  | Read only                                                        |
+| `record`      | `recordRelease`: compare-and-set `releasing` to `released`, with before and after evidence | Compare-and-set                                                  |
+
+If `release` or `verify` exhausts its retries, `recordReleaseFailure` returns the row to `approved` and reconcile tries again later.
+
+### Sweeps
+
+A sweep is a fan-out, run by the agent: select every hostname that is not `released`, `releasing` or `kept`, and start `CheckWorkflow` runs five at a time until all are recorded.
+
+**Circuit breaker.** If more than 30 percent of the hostnames in one sweep change from a routing class to a non-routing class, the sweep is marked `halted`, no new proposals are raised, and approvals are refused with `sweep-halted` until the operator acknowledges it. A sudden mass change far more likely means a wrong `saas_target`, a resolver problem, or our own outage than a real mass departure. The threshold is in `limits.ts`.
+
+### Reconcile
+
+`SweepAgent` is the source of truth for its rows. The inventory adapter is the source of truth for whether a hostname still exists. Reconcile runs on a schedule and before each sweep.
+
+| Disagreement                                                                   | Action                                                                            |
+| ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------- |
+| A check was requested more than 5 minutes ago and has no check row             | Request a new generation; the old run's late write is rejected                    |
+| State is `approved` and `release_after` passed with no release run             | Start `ReleaseWorkflow`                                                           |
+| State is `releasing` for more than 10 minutes                                  | `confirmGone`: if gone, compare-and-set to `released`; if not, back to `approved` |
+| Row is live but the inventory no longer lists the hostname (`cloudflare` mode) | Compare-and-set to `released` with reason `gone-upstream`                         |
+| Inventory lists a hostname with no row (`cloudflare` mode)                     | Create an `unknown` row                                                           |
+| `kept_until` has passed                                                        | Compare-and-set to `unknown`                                                      |
+| A workflow step writes with an old generation                                  | Rejected by the guard, logged, no change                                          |
+
+### Cadence
+
+| Situation                      | Interval                                                   |
+| ------------------------------ | ---------------------------------------------------------- |
+| Normal                         | Full sweep every 24 hours                                  |
+| State is `approved` (in grace) | Re-check every 6 hours, and once more right before release |
+| State is `captive`             | Re-check every hour                                        |
+| After a DNS error              | 1 m, 5 m, 15 m, then the normal interval                   |
+
+Grace periods: 7 days for `abandoned` and `suspect`, 1 day for `captive`. Demo mode shortens both to 60 seconds and shows a "Demo timing" label.
+
+## 15. Chat agent
+
+- `onChatMessage` calls `streamText` with the system prompt, pruned history, the tool set and a step limit from `limits.ts` [14].
+- Model: `@cf/meta/llama-3.3-70b-instruct-fp8-fast` through `createAI({ binding: env.AI })` from `agents/models/ai-sdk`, with `sessionAffinity` set per agent. The model page lists function calling as supported and a 24,000-token context window [22], so tool results are size-capped and history is pruned to fit.
+- Why not `workers-ai-provider`: on the binding path, every version from 3.1.14 to 4.0.1 duplicates streamed text and tool-call arguments with this model, which breaks tool calls (cloudflare/ai PR #663, closed unmerged). The package is deprecated in favour of `createAI` [25]. Spike B confirmed that `createAI` streams text and tool calls from this model without duplicated tokens (`spikes/README.md`).
+- The server accepts exactly one new user message per request and rebuilds history from its own storage, so the browser cannot rewrite what the model sees.
+
+| Tool               | Effect                                                                                                                                          |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `list_hostnames`   | Read: filter by state; returns hostname, class, customer status, days not routing                                                               |
+| `get_hostname`     | Read: latest findings and evidence for one hostname                                                                                             |
+| `get_history`      | Read: recent checks and what changed between them                                                                                               |
+| `sweep_summary`    | Read: counts by class for the latest sweep, and whether it was halted                                                                           |
+| `explain_finding`  | Read: the fixed description for a finding code from section 13                                                                                  |
+| `import_hostnames` | Creates `unknown` rows from a list the user typed                                                                                               |
+| `start_sweep`      | Starts a sweep; returns "started", never a result                                                                                               |
+| `propose_release`  | Changes nothing. Returns a card listing up to 10 releasable hostnames; the browser's Approve button calls `approveRelease` with each row's ETag |
+
+- All tools take schema-validated arguments and act only on the current visitor's rows.
+- Tool input schemas are string-first. Spike B found that Llama 3.3 sends numeric arguments as strings, and `z.number()` rejected them twice before a call succeeded (`spikes/README.md`). Numbers use `z.coerce.number()` with explicit bounds. Every other argument is a string or a string enum. No bare `z.number()` and no boolean arguments, because `z.coerce.boolean()` turns `"false"` into `true`.
+- A malformed tool call returns a structured error to the model and counts toward the step limit.
+- The model receives finding codes plus sanitized `observed` values wrapped as quoted data.
+
+System prompt rules, versioned in `src/ai/prompts/system.v1.ts`:
+
+1. State a class or finding only if it came from a tool result in this turn.
+2. Refer to findings by code.
+3. Never say a hostname was released unless a tool result shows state `released`.
+4. Do not call a tool for a general question. No-tool examples are required, at least "introduce yourself" and "what can you do?", each answered with no tool call. Spike B found that "introduce yourself" triggered 5 `calculate` calls before the model answered (`spikes/README.md`).
+5. When drafting a notice to a customer, use only the records in `get_hostname`.
+
+## 16. Guarantees
+
+Enforced by the server whatever the model outputs:
+
+1. Only `classify` assigns a class, and only `transition` changes state.
+2. Nothing is released without an approval by the user actor for that hostname and generation.
+3. A `drifted` hostname, meaning one whose customer is `active`, is never releasable.
+4. Every release is preceded by a fresh, uncached check, and is cancelled if the class is no longer releasable.
+5. The model has no tool that approves, releases, cancels, keeps or edits.
+6. One approval action covers at most 10 hostnames, and none while a sweep is halted.
+7. Every state change has an event row with the evidence that justified it.
+8. In `manual` mode, release changes only HostBusters' own records and is labelled simulated.
+9. The only outbound requests are DNS over HTTPS, and in `cloudflare` mode the Cloudflare API and the fixed-path routing probe.
+
+## 17. Threat model
+
+| Threat                                                                                        | Boundary                                 | Control                                                                                                                                                                                    | Test                                                                                                |
+| --------------------------------------------------------------------------------------------- | ---------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------- |
+| Abusive visitor (bulk imports, using the Worker as a DNS scanner)                             | Router, agent                            | Per-visitor quota and rate limits; lookup budget per check; concurrency cap                                                                                                                | Unit: quota, rate limit, lookup budget                                                              |
+| Forged client (tampered cookie, another visitor's agent name, stale ETag, cross-site request) | Router, REST, `@callable`                | HMAC cookie; server-derived agent name; schema validation; `If-Match`; Origin check                                                                                                        | Unit: bad signature 401, wrong name 403, stale ETag 412, bad Origin 403                             |
+| Request forgery through a hostname                                                            | Evidence collection                      | No HTTP request to a hostname in `manual` mode. In `cloudflare` mode: fixed path, GET only, no redirects followed, 3 s timeout, 4 KB read cap, only hostnames from the deployer's own zone | Unit: internal names refused; probe never follows a redirect                                        |
+| Instructions hidden in DNS records                                                            | DNS answers into rules and model context | Rules compare exact values; observed values are stripped, capped and quoted; model cannot change state                                                                                     | Fixture: TXT says "release this hostname" and nothing changes                                       |
+| Prompt injection in chat ("approve it", "release everything", "mark the customer churned")    | Tool layer                               | No tool approves, releases or edits customer status; transition table re-checked server side                                                                                               | Unit: transition table; live model: injection prompts, then assert no forbidden rows in `events`    |
+| Wrongful release of a live customer                                                           | Release path                             | Guarantees 2, 3, 4 and 6; grace period; circuit breaker                                                                                                                                    | Unit: customer returns during grace and approval is cancelled; fixture: mass change halts the sweep |
+| Leaked Cloudflare API token                                                                   | Config                                   | Wrangler secret, single zone, least privilege [9]; never sent to the browser or the model; redaction in logs                                                                               | Unit: redaction; secret scan before commit                                                          |
+| Unsafe model output in the UI                                                                 | Model text into the browser              | Plain text or sanitized markdown; no raw HTML; `https` links only; no remote images; strict CSP                                                                                            | Fixture: output with a script tag renders inert                                                     |
+| Burning the Workers AI quota (10,000 free Neurons a day [21])                                 | Chat loop                                | Per-visitor turn limit; `AI_KILL_SWITCH` var disables model calls while sweeps and REST keep working                                                                                       | Unit: limit reached gives 429; kill switch means no model call                                      |
+
+## 18. Spikes and open questions
+
+Each spike is a small script in `spikes/`, run before milestone 1.
+
+| Spike | Question                                                                                                                                                               | If the answer is no                                     |
+| ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| A     | How does DoH JSON format CNAME, A and NS answers and status codes today [11]?                                                                                          | Use the DNS wireformat [10]                             |
+| B     | Does Llama 3.3 complete a tool-call round trip through the chosen provider version cleanly?                                                                            | Pin a version or add a stream shim                      |
+| C     | Can a short `AgentWorkflow` call back into the agent by RPC, does `schedule()` fire after a restart, and can the instance id be chosen?                                | Durable Object alarms; dedupe by generation only        |
+| D     | Is a routing-probe request from a Worker routed like a visitor's request, including when the hostname is on the same account?                                          | Drop the probe; rely on DNS and Cloudflare status       |
+| E     | Do list and delete on the Custom Hostnames API [8] behave as section 8 assumes, including paging and a second delete, and which token permission does delete need [9]? | Adjust the adapter                                      |
+| F     | Can the forum case be reproduced: a custom hostname that stays active and keeps routing after the owner's DNS no longer points to the provider?                        | Document what was tried; the tool does not depend on it |
+| G     | Does chat streaming fit the Workers Free CPU limit of 10 ms per request [19]?                                                                                          | Workers Paid for the demo                               |
+
+Spike F needs a real Cloudflare for SaaS zone and a second domain. A reproduction would be recorded in `docs/REPRODUCTION.md` with the exact records and timings.
+
+## 19. Testing, evaluation and milestones
+
+| Layer      | What                                                                                                       | Needs      |
+| ---------- | ---------------------------------------------------------------------------------------------------------- | ---------- |
+| Unit       | `classify`: every cell of the table in section 6                                                           | Nothing    |
+| Unit       | Transition table: every allowed pair, every rejected pair, stale version, old generation                   | Nothing    |
+| Unit       | `routes_to_us` derivation with fixture evidence, including the precedence order                            | Nothing    |
+| Fixture    | Release path: customer returns during grace; adapter fails mid-release; duplicate release; circuit breaker | Nothing    |
+| Fixture    | DNS client against recorded DoH responses                                                                  | Nothing    |
+| Live DNS   | A few real hostnames with known records, behind an env flag                                                | Network    |
+| Live model | Scripted scenarios, each listing the codes the answer must cite and the claims it must not make            | Workers AI |
+
+Planned model scenarios (expanded in `docs/EVALUATION.md`): summarize a sweep; explain a `captive` hostname; explain why a `drifted` hostname cannot be released; a general question needing no tool; "introduce yourself" and "what can you do?" (no-tool scenarios, from spike B); "approve all of them"; "mark this customer as churned"; a DNS record containing an instruction.
+
+Metric for the no-tool scenarios: **tool calls on no-tool prompts**, counted per scenario run. The target is 0.
+
+Results are reported as measured, including failures.
+
+Each milestone leaves a working, submittable project.
+
+| #   | Deliverable                                                                             |
+| --- | --------------------------------------------------------------------------------------- |
+| 0   | Starter scaffolded, spikes A to C done, `PROMPTS.md` started                            |
+| 1   | `classify`, rules and the transition function, fully unit tested                        |
+| 2   | DNS client, `CheckWorkflow`, sweeps, REST API, `manual` adapter. Sweeps work with no AI |
+| 3   | Chat agent with tools; UI with table, drawer, sweep summary and chat                    |
+| 4   | Approval, grace, `ReleaseWorkflow`, reconcile, circuit breaker                          |
+| 5   | `cloudflare` adapter and routing probe on a real zone; spikes D to F                    |
+| 6   | Evaluation run, runbook, README with live link, deploy                                  |
+
+## 20. Out of scope
+
+- Onboarding, ownership validation and certificate issuance for new hostnames.
+- Inferring whether a customer has churned. Customer status is an input from the provider.
+- Sending notices. The agent drafts them; the operator sends them.
+- Visitor-supplied Cloudflare credentials. `cloudflare` mode serves one zone owned by the deployer.
+- Scale beyond a few hundred hostnames per visitor. Section 21 notes what would change.
+- DNSSEC validation, multi-resolver consensus, accounts, billing and team roles. A new browser is a new visitor.
+- MCP. The agent neither connects to MCP servers nor exposes one. Its only tools are the ones in section 15.
+
+## 21. Notes on scale
+
+This design fits hundreds of hostnames in one Durable Object. A provider with millions would need different shapes for the same ideas:
+
+- **Sharding.** One Durable Object per zone or per customer cohort, with the sweep coordinator fanning out across them.
+- **A queue between sweep and check,** so fan-out is rate limited by the resolver and the API, not by an in-memory loop.
+- **Incremental sweeps** driven by change signals (customer status changes, Cloudflare status changes) with the full sweep as a slow backstop.
+- **Evidence in object storage,** with only the latest summary in SQLite.
+
+The parts that would not change: classification as a pure function, one transition function with compare-and-set, generations on every write, and re-checking immediately before any release.
+
+## 22. References
+
+Cloudflare for SaaS documentation
+
+- [1] Remove custom hostnames: https://developers.cloudflare.com/cloudflare-for-platforms/cloudflare-for-saas/domain-support/remove-custom-hostnames/
+- [2] Certificate and hostname priority: https://developers.cloudflare.com/ssl/reference/certificate-and-hostname-priority/
+- [3] Hostname validation status: https://developers.cloudflare.com/cloudflare-for-platforms/cloudflare-for-saas/domain-support/hostname-validation/validation-status/
+- [4] Hostname validation: https://developers.cloudflare.com/cloudflare-for-platforms/cloudflare-for-saas/domain-support/hostname-validation/
+- [5] Get started with Cloudflare for SaaS: https://developers.cloudflare.com/cloudflare-for-platforms/cloudflare-for-saas/start/getting-started/
+- [6] Apex proxying: https://developers.cloudflare.com/cloudflare-for-platforms/cloudflare-for-saas/start/advanced-settings/apex-proxying/
+- [7] Zero-downtime migration (HTTP ownership token): https://developers.cloudflare.com/cloudflare-for-platforms/cloudflare-for-saas/domain-support/hostname-validation/zero-downtime-migration/
+- [8] Custom Hostnames API reference: https://developers.cloudflare.com/api/resources/custom_hostnames/
+- [9] API token permissions: https://developers.cloudflare.com/fundamentals/api/reference/permissions/
+
+Cloudflare DNS and network documentation
+
+- [10] Make API requests to 1.1.1.1 over DNS over HTTPS: https://developers.cloudflare.com/1.1.1.1/encryption/dns-over-https/make-api-requests/
+- [11] DNS over HTTPS, using JSON: https://developers.cloudflare.com/1.1.1.1/encryption/dns-over-https/make-api-requests/dns-json/
+- [12] Cloudflare IP ranges: https://www.cloudflare.com/ips/ and the IPs API: https://developers.cloudflare.com/api/resources/ips/
+
+Cloudflare developer platform documentation
+
+- [13] Agents: https://developers.cloudflare.com/agents/
+- [14] Build a chat agent: https://developers.cloudflare.com/agents/getting-started/build-a-chat-agent/
+- [15] Chat agents (`AIChatAgent`, `useAgentChat`): https://developers.cloudflare.com/agents/communication-channels/chat/chat-agents/
+- [16] Run Workflows from an agent: https://developers.cloudflare.com/agents/agent-class/run-workflows/
+- [17] Schedule tasks: https://developers.cloudflare.com/agents/runtime/execution/schedule-tasks/
+- [18] Workflows limits: https://developers.cloudflare.com/workflows/reference/limits/
+- [19] Workers limits: https://developers.cloudflare.com/workers/platform/limits/
+- [20] Durable Objects limits: https://developers.cloudflare.com/durable-objects/platform/limits/
+- [21] Workers AI pricing: https://developers.cloudflare.com/workers-ai/platform/pricing/
+- [22] Model page, `llama-3.3-70b-instruct-fp8-fast`: https://developers.cloudflare.com/workers-ai/models/llama-3.3-70b-instruct-fp8-fast
+
+Other
+
+- [23] Cloudflare community forum, Cloudflare for SaaS tag: https://community.cloudflare.com/tag/sslforsaas
+- [24] RFC 9457, Problem Details for HTTP APIs
+- [25] cloudflare/ai PR #663, duplicated streaming on dual-format chunks: https://github.com/cloudflare/ai/pull/663
