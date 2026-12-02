@@ -1,0 +1,7 @@
+// Spike A: standalone DoH probe. Local only (wrangler dev); never deployed.
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "hostbusters-spike-doh",
+  "main": "worker.ts",
+  "compatibility_date": "2026-06-11"
+}

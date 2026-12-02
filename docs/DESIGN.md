@@ -261,19 +261,29 @@ WebSocket `/agents/sweep-agent/{name}` carries chat and pushes the hostname summ
 
 All DNS lookups use Cloudflare's DNS over HTTPS resolver at `https://cloudflare-dns.com/dns-query`, sent as a `GET` with the header `accept: application/dns-json` [10][11].
 
-Cloudflare's docs warn that the JSON format has no formal RFC, is not guaranteed to stay stable, and that the DNS wireformat is recommended for critical use [11]. So the parser sits behind one small interface, is tested against recorded responses, and can be swapped for the wireformat without touching the rules. Spike A confirms how CNAME, A and NS answers are formatted today.
+Cloudflare's docs warn that the JSON format has no formal RFC, is not guaranteed to stay stable, and that the DNS wireformat is recommended for critical use [11]. So the parser sits behind one small interface, is tested against recorded responses, and can be swapped for the wireformat without touching the rules. Spike A confirmed on 2026-12-02 how CNAME, A and NS answers and status codes are formatted. Results are in `spikes/README.md`, and the raw responses are in `tests/fixtures/doh/`.
 
-Client limits (initial values): 3 s timeout, one retry on a network error or 5xx with jitter, 64 KB read cap, 12 lookups per check. Answers are cached for min(TTL, 60 s), SERVFAIL for at most 10 s, timeouts not at all. The final re-check before a release bypasses the cache.
+**Parsing the JSON** (from spike A):
+
+- Branch on the numeric `Status` (0 NOERROR, 2 SERVFAIL, 3 NXDOMAIN) and the numeric record `type` (1 A, 2 NS, 5 CNAME, 6 SOA, 28 AAAA).
+- `Answer` and `Authority` are left out when they would be empty. A missing key means no records; it is not an error. A name with no records of the asked type returns `Status` 0, no `Answer`, and an SOA in `Authority`.
+- Owner `name` fields have no trailing dot, and hostnames in `data` do. Both go through the same normalization as input hostnames (below) before they are compared.
+- A resolver-side failure arrives as HTTP 200. The HTTP status says only whether the resolver answered; `Status` says what it answered.
+- `Comment` is an optional array of strings, such as an extended DNS error (`EDE(9): DNSKEY Missing …`). It contains the queried name, so it is DNS text and is cleaned and capped like any other (below). It is kept as part of the evidence for a `dns_error`.
+
+Client limits (initial values): 3 s timeout, 64 KB read cap, 12 lookups per check. Only a network error or an HTTP 5xx gets one immediate retry, with jitter. SERVFAIL (`Status` 2, which arrives as HTTP 200) is not retried within a check: the check is recorded as `dns_error` and retried on the DNS-error cadence in section 14 (1 m, 5 m, 15 m). Answers are cached for min(TTL, 60 s), SERVFAIL for at most 10 s, timeouts not at all. The final re-check before a release bypasses the cache.
 
 For hostname `H`:
 
 | #   | Evidence                                    | Source                    |
 | --- | ------------------------------------------- | ------------------------- |
-| 1   | `CNAME H`, following the chain up to 8 hops | DoH                       |
+| 1   | CNAME chain of `H` up to 8 hops (see below) | DoH                       |
 | 2   | `A H` and `AAAA H`                          | DoH                       |
 | 3   | `NS` for the registrable domain of `H`      | DoH                       |
 | 4   | Cloudflare's `status` for the hostname [3]  | `cloudflare` adapter only |
 | 5   | Routing probe (below)                       | `cloudflare` adapter only |
+
+The CNAME chain comes from the `A` and `AAAA` answers. Spike A showed that an `A` query returns the whole chain in order in one `Answer`, with each record's `name` equal to the previous record's `data`, while a `CNAME` query returns only the first hop. Querying `CNAME` per hop would spend up to 8 of the 12 lookups. Per-hop `CNAME` queries are the fallback only when the chain in `Answer` stops at a CNAME with no address and no SOA, and they count toward the lookup budget.
 
 **Routing probe.** In `cloudflare` mode the provider's origin serves a fixed path, `/.well-known/hostbusters-probe`, that returns a per-deployment token. HostBusters requests that path on `H`. If the token comes back, traffic for `H` reaches us. If something else comes back, it does not. The idea follows Cloudflare's own HTTP ownership check, which requests a token at a `.well-known` path on the hostname [7]. This is the only evidence that still works when a customer proxies through their own Cloudflare zone and hides the CNAME. **VERIFY** in spike D that a request made from a Worker is routed the same way as a visitor's.
 
@@ -458,7 +468,7 @@ Each spike is a small script in `spikes/`, run before milestone 1.
 
 | Spike | Question                                                                                                                                                               | If the answer is no                                     |
 | ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| A     | How does DoH JSON format CNAME, A and NS answers and status codes today [11]?                                                                                          | Use the DNS wireformat [10]                             |
+| A     | **Done 2026-12-02.** How does DoH JSON format CNAME, A and NS answers and status codes today [11]? JSON is enough; see `spikes/README.md`                              | Use the DNS wireformat [10] (not needed)                |
 | B     | Does Llama 3.3 complete a tool-call round trip through the chosen provider version cleanly?                                                                            | Pin a version or add a stream shim                      |
 | C     | Can a short `AgentWorkflow` call back into the agent by RPC, does `schedule()` fire after a restart, and can the instance id be chosen?                                | Durable Object alarms; dedupe by generation only        |
 | D     | Is a routing-probe request from a Worker routed like a visitor's request, including when the hostname is on the same account?                                          | Drop the probe; rely on DNS and Cloudflare status       |
@@ -497,6 +507,8 @@ Each milestone leaves a working, submittable project.
 | 4   | Approval, grace, `ReleaseWorkflow`, reconcile, circuit breaker                          |
 | 5   | `cloudflare` adapter and routing probe on a real zone; spikes D to F                    |
 | 6   | Evaluation run, runbook, README with live link, deploy                                  |
+
+Milestone 2 also includes a hand-written DoH fixture for a CNAME chain that ends in NXDOMAIN, labelled synthetic. Spike A did not record this case (`spikes/README.md`).
 
 ## 20. Out of scope
 

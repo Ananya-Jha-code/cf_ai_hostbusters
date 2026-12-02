@@ -100,3 +100,47 @@ and node_modules/, and grep the staged files for "token", "secret" and my
 account id. Then push the branch to origin and give me the link to open
 a pull request.
 </pasted_content id="4f35">
+
+### 2026-12-02T09:12:02.950Z (session 53d61135)
+
+<pasted_content id="4f35">
+Read .claude/CLAUDE.md and docs/DESIGN.md sections 12 and 18. First, add
+.claude/settings.local.json to .gitignore.
+
+Then spike A: add a temporary route GET /spike/doh?name=<host>&type=<rrtype>
+that queries https://cloudflare-dns.com/dns-query with
+accept: application/dns-json and returns the raw JSON. Keep it under
+spikes/ and out of the main code paths. Plan first. Then tell me which
+5 hostnames to test that cover: a CNAME chain, an A-only name, NXDOMAIN,
+an NS lookup, and a name on Cloudflare.
+</pasted_content id="4f35">
+
+### 2026-12-02T09:13:44.764Z (session 53d61135)
+
+<pasted_content id="4f35">
+Approved: standalone spike Worker, and save raw responses as
+tests/fixtures/doh/*.json. Add three cases:
+1. www.microsoft.com with type CNAME (DESIGN §12 queries CNAME per hop;
+   record whether only the first hop comes back).
+2. dnssec-failed.org type A, expected SERVFAIL (Status 2); record what
+   the response looks like.
+3. One rejected input (type=TXT) to show the allowlist works.
+Note in spikes/README.md that the spike runs locally, so lookups originate
+from my machine, not Cloudflare's edge; fine for format, not for latency.
+After recording, list any DESIGN.md §12 changes the results imply, but
+ask before editing it.
+</pasted_content id="4f35">
+
+### 2026-12-02T09:20:24.834Z (session 53d61135)
+
+<pasted_content id="4f35">
+Make all five §12 edits. For SERVFAIL: no retry within a check; record
+as dns_error, cache at most 10 s, and rely on the dns_error cadence in §14
+(1 m, 5 m, 15 m). Only network errors and HTTP 5xx get the one immediate
+retry. Don't extend spike A; instead add to §19 that Milestone 2 includes a
+hand-written fixture for a CNAME chain ending in NXDOMAIN, labelled as
+synthetic. Update §18 to mark spike A done. Then run npm run check, show
+me git status, and commit on branch m0-spikes:
+"spike A: DoH JSON format confirmed; fixtures; DESIGN §12 updated".
+Don't push yet.
+</pasted_content id="4f35">
