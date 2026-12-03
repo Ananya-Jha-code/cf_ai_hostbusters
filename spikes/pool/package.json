@@ -1,0 +1,13 @@
+{
+  "name": "hostbusters-spike-pool",
+  "private": true,
+  "description": "Spike: Workers Vitest integration for SweepAgent, Workflows and DO SQLite. Not part of the app.",
+  "type": "module",
+  "scripts": {
+    "test": "vitest run"
+  },
+  "devDependencies": {
+    "@cloudflare/vitest-plugin": "1.10.2",
+    "vitest": "5.1.2"
+  }
+}

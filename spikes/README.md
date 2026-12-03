@@ -237,3 +237,48 @@ Not covered: `SweepAgent` has no `@callable` methods yet, so the Babel decorator
 - A workflow mid-`step.sleep` across a `wrangler dev` restart.
 - `step.reportComplete()` actually moving the tracking row to `complete`.
 - The class name after `@callable` decorators are added, or if minification is ever turned on.
+
+## Spike: Workers test pool (Milestone 2, step 0)
+
+**Question (M2 plan):** Can Durable Objects, SQLite and Workflows be tested in the Workers runtime alongside the Node unit tests? Five sub-questions: (1) do the `agents` decorators and `AIChatAgent` build under the test integration; (2) can outbound `fetch` from a Workflow step be mocked; (3) can Workflow instances be introspected and awaited; (4) can the remote `AI` binding be left out; (5) does it run on Windows.
+
+**Answer:** Yes to all five, using **`@cloudflare/vitest-plugin`**, not `@cloudflare/vitest-pool-workers`. The pool package (0.23.0) requires `vitest ^4.1.0`, and the repo has Vitest 5.1.2. The Cloudflare docs now point to the plugin, which accepts `vitest ^4.1.0 || ^5.0.0`. No Vitest downgrade is needed.
+
+**How it was run:** [`spikes/pool/`](pool/) has its own `package.json` (`@cloudflare/vitest-plugin` 1.10.2, `vitest` 5.1.2), so the root `package.json` is unchanged. It resolves `agents`, `@cloudflare/ai-chat` and `zod` from the root `node_modules`. [`src/worker.ts`](pool/src/worker.ts) has a `SpikeAgent` that extends `AIChatAgent` with one `@callable` method, and a `SpikeWorkflow` that extends `AgentWorkflow`. Its `collect` step `fetch`es DoH and its `record` step calls back into the agent. [`vitest.config.ts`](pool/vitest.config.ts) uses `agents/vite` plus `cloudflareTest({ main, miniflare })` with the bindings declared explicitly. It does not use the `wrangler` option, because that option also loads `.dev.vars`, and it declares no `AI` binding.
+
+```sh
+cd spikes/pool && npm install && npx vitest run
+```
+
+**Run:** 2026-12-03, Windows 11, Node 24.15.0, `@cloudflare/vitest-plugin` 1.10.2, `miniflare` 5.20261129.0-beta, `workerd` 1.20261129.1, `vitest` 5.1.2, `agents` 0.34.1. 12 of 12 tests pass in about 5.5 s (16 s cold).
+
+### Results
+
+| #   | Test                                                                         | Result                                                                                                                                                        |
+| --- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| 1   | `@callable` method over RPC via `getAgentByName`; `exports.default.fetch`    | Pass. `this.constructor.name` is `"SpikeAgent"` after the decorator transform (the open item in DESIGN §9, here under the test build, not the Vite app build) |
+| 2   | `vi.spyOn(globalThis, "fetch")` in the test; the Workflow step calls `fetch` | Pass. The mock reached the step; the URL was recorded and the fixture body stored by the agent                                                                |
+| 3a  | `introspectWorkflowInstance` + `waitForStatus("complete")`                   | Pass, for an instance started by the agent with `runWorkflow(…, { id })`                                                                                      |
+| 3b  | `mockStepResult({ name: "collect" }, …)`                                     | Pass. No `fetch` call at all; `waitForStepResult({ name: "record" })` returns the RPC result                                                                  |
+| 3c  | `mockStepError(collect, …, 2)` + `disableRetryDelays()`                      | Pass. Two failures, then success; one check row                                                                                                               |
+| 3d  | Duplicate start of a completed id                                            | Pass. Message contains `instance.already_exists`, as in spike C                                                                                               |
+| 4   | No `AI` binding                                                              | Pass. `env.AI` is `undefined`; the `AIChatAgent` subclass starts and serves RPC                                                                               |
+| 5   | Windows                                                                      | Pass                                                                                                                                                          |
+| —   | `transactionSync` with a partial `UNIQUE` index conflict                     | Pass. The throw rolls back the earlier insert in the same transaction                                                                                         |
+| —   | A `released` row does not block a new live row for the same hostname         | Pass (partial index `WHERE state <> 'released'`)                                                                                                              |
+| —   | `schedule()` then `runDurableObjectAlarm`                                    | Pass, after moving JS time past the due time with `vi.setSystemTime`                                                                                          |
+
+### Findings
+
+1. **`cursor.rowsWritten` counts index writes, not rows.** Inserting one `checks` row (one `UNIQUE` index) reported `rowsWritten: 2`. A compare-and-set `UPDATE` that changed one row reported 2. A miss, or an `ON CONFLICT DO NOTHING`, reported 0. So "exactly one row changed" cannot be tested with `rowsWritten === 1`. The repository uses `RETURNING id` and counts the returned rows (1 for a hit, 0 for a miss in both cases above).
+2. **Don't share a `Response` between the test and the Worker.** A `Response` built in the test and returned from a `fetch` mock fails in the Workflow with `Cannot perform I/O on behalf of a different request`, and a reused one fails with `Body has already been used`. The mock has to build a fresh `Response` inside `mockImplementation`.
+3. **`schedule()` needs the clock moved.** `runDurableObjectAlarm` runs the alarm, but the SDK only fires schedules that are due by JS time. `vi.useFakeTimers({ toFake: ["Date"] })` plus `vi.setSystemTime` works, because the main Worker shares the test isolate. Per the docs, SQLite time functions are not faked, so times are bound parameters (as DESIGN §13 already requires).
+4. **The duplicate-start error is also logged as uncaught.** Miniflare prints `uncaught exception … instance.already_exists` once, even though the agent catches the error and the test passes. It is noise and doesn't fail the run.
+5. **Step results must be plain.** An RPC result from `this.agent.…` is typed `Disposable`, and `tsc` refuses to return it from `step.do`. Copy the fields out first.
+6. **Audit:** `npm audit` in `spikes/pool` reports 3 high findings, all in `ws` under `miniflare`. That's test tooling and never deployed.
+
+### Untested
+
+- The real app's `vite.config.ts` plugins (`react`, `tailwindcss`, `cloudflare`) in the test config. The spike uses only `agents/vite`, which is what the Worker code needs.
+- Production behaviour of anything here. These are Miniflare results.
+- WebSocket and `@callable` calls over the browser protocol. Only DO RPC was used.
