@@ -291,12 +291,21 @@ The CNAME chain comes from the `A` and `AAAA` answers. Spike A showed that an `A
 
 **Deriving `routes_to_us`**, in order of precedence:
 
-1. Probe returned our token: `yes`. Probe returned anything else: `no`.
+1. Probe returned our token: `yes`. Probe returned anything else: `no`. A failed probe is no evidence (`PROBE_FAILED`) and falls through to the next rule.
 2. Cloudflare status is `moved`: `no` [3].
-3. CNAME chain reaches `saas_target`: `yes`. Pointing DNS at the provider's target is how a custom hostname's traffic reaches the provider [4][5].
-4. `H` does not exist, or the CNAME chain ends elsewhere, or addresses fall outside Cloudflare's ranges and outside `apex_ips`: `no`. Cloudflare publishes its ranges as a page, text lists and an API [12]; they are cached for 24 hours with a bundled copy as fallback.
-5. Addresses match `apex_ips`: `yes`. Apex proxying gives a provider its own IPs for customers who cannot use a CNAME [6].
-6. Addresses are in Cloudflare's ranges with no visible CNAME: `cannot_tell`.
+3. Any hop of the CNAME chain is `saas_target`: `yes`. Pointing DNS at the provider's target is how a custom hostname's traffic reaches the provider [4][5].
+4. Any address (A or AAAA) is in `apex_ips`: `yes`. Apex proxying gives a provider its own IPs for customers who cannot use a CNAME [6]. This comes before rule 5 because addresses show where traffic actually lands: a customer may CNAME to a name in their own zone that resolves to the provider's apex IPs. Apex IPs are usually inside Cloudflare's ranges, so it also comes before rule 6.
+5. `no`, when any of these holds:
+   - `H` does not exist.
+   - `H` exists but has no CNAME, no A and no AAAA records.
+   - The CNAME chain ends elsewhere.
+   - Every address is outside Cloudflare's ranges and outside `apex_ips`.
+
+   Cloudflare publishes its ranges as a page, text lists and an API [12]; they are cached for 24 hours with a bundled copy as fallback.
+
+6. Otherwise, meaning no visible CNAME, at least one address in Cloudflare's ranges and none in `apex_ips`: `cannot_tell`. This includes a mix of Cloudflare and other addresses. Partial routing is not evidence of `no`.
+
+Addresses are parsed strictly: IPv4 octets with a leading zero are refused (they are ambiguous), and an IPv4-mapped IPv6 address (`::ffff:a.b.c.d`) is treated as the IPv4 address. An address that does not parse counts as outside both lists. `apex_ips` entries may be single addresses or CIDR ranges.
 
 `not_routing_since` is set the first time the answer is `no` and cleared when it is `yes`. The seven-day threshold in section 6 is measured from it, and mirrors Cloudflare's own seven-day `Moved` window [1][3].
 
@@ -528,6 +537,8 @@ Each milestone leaves a working, submittable project.
 | 6   | Evaluation run, runbook, README with live link, deploy                                   |
 
 Milestone 2 also includes a hand-written DoH fixture for a CNAME chain that ends in NXDOMAIN, labelled synthetic. Spike A did not record this case (`spikes/README.md`).
+
+Milestone 2 also validates `apex_ips` with `parseCidr` when settings are saved, and validates the Cloudflare ranges list when it is fetched or bundled. A bad entry makes `routesToUs` throw, which fails every check.
 
 ## 20. Out of scope
 
