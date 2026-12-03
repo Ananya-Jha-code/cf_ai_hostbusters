@@ -140,30 +140,38 @@ States: `unknown`, `healthy`, `watching`, `drifted`, `suspect`, `abandoned`, `ca
 
 `released` is terminal. Importing the same hostname again creates a new row with a new generation.
 
-| From                               | To                                                                  | Who         | Condition                                                                                                                                      |
-| ---------------------------------- | ------------------------------------------------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| (none)                             | `unknown`                                                           | user, model | Valid hostname, under quota, no live row for it                                                                                                |
-| any class state                    | `healthy`, `watching`, `drifted`, `suspect`, `abandoned`, `captive` | system      | A check for the current generation was recorded; class from section 6                                                                          |
-| `suspect`, `abandoned`, `captive`  | `approved`                                                          | user        | Approve click (`@callable`) or REST with `If-Match`. Sets `release_after` to now plus the grace period                                         |
-| `approved`                         | `healthy`, `drifted`                                                | system      | A re-check during grace finds customer status `active` or routing restored for a non-churned customer. The approval is cancelled automatically |
-| `approved`                         | previous class                                                      | user        | Cancel click                                                                                                                                   |
-| `approved`                         | `releasing`                                                         | system      | `release_after` has passed and the final re-check still gives a releasable class                                                               |
-| `releasing`                        | `released`                                                          | system      | The adapter confirms the hostname is gone                                                                                                      |
-| `releasing`                        | `approved`                                                          | system      | The adapter failed after all retries; reconcile will try again                                                                                 |
-| any except `releasing`, `released` | `kept`                                                              | user        | "Keep" with a review date. Suppresses proposals until then                                                                                     |
-| `kept`                             | `unknown`                                                           | schedule    | Review date reached                                                                                                                            |
+| From                               | To                                | Who         | Condition                                                                                                                                                                   |
+| ---------------------------------- | --------------------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| (none)                             | `unknown`                         | user, model | Valid hostname, under quota, no live row for it                                                                                                                             |
+| `unknown` or any class state       | any class state                   | system      | A check for the current generation was recorded; class from section 6. The same class again is a no-op                                                                      |
+| `suspect`, `abandoned`, `captive`  | `approved`                        | user        | Approve click (`@callable`) or REST with `If-Match`. Sets `release_after` to now plus the grace period, and `approved_from` to the state being approved                     |
+| `approved`                         | `healthy`, `watching`, `drifted`  | system      | A re-check during grace gives a class that is not releasable. The approval is cancelled automatically                                                                       |
+| `approved`                         | `suspect`, `abandoned`, `captive` | system      | A re-check during grace gives a releasable class, even a different one (for example `abandoned` to `captive`). A no-op: the row stays `approved`, `release_after` unchanged |
+| `approved`                         | `approved_from`                   | user        | Cancel click. The target must be exactly `approved_from`                                                                                                                    |
+| `approved`                         | `releasing`                       | system      | `release_after` has passed and the final re-check still gives a releasable class                                                                                            |
+| `releasing`                        | `released`                        | system      | The adapter confirms the hostname is gone                                                                                                                                   |
+| `releasing`                        | `approved`                        | system      | The adapter failed after all retries; reconcile will try again                                                                                                              |
+| any except `released`              | `released`                        | system      | Reconcile finds the inventory no longer lists the hostname (section 14). The reason must be `gone-upstream`                                                                 |
+| any except `releasing`, `released` | `kept`                            | user        | "Keep" with a review date. Suppresses proposals until then                                                                                                                  |
+| `kept`                             | `unknown`                         | schedule    | Review date (`kept_until`) has passed                                                                                                                                       |
+| any class state, `approved`        | `unknown`                         | user        | `PUT /settings` (section 11). The reason must be `settings-changed`. `kept`, `releasing`, `released` and `unknown` rows are not reset                                       |
 
 Every other change is rejected with 409 `invalid-transition`.
 
-One function enforces the table:
+One function enforces the table, which is written as data in `src/core/transition.ts`:
 
 ```ts
-transition(row, to, actor, expected: { generation, state, version }): Result
+transition(row, to, actor, expected: { generation, state, version }, ctx): Result
 ```
 
-- **Compare-and-set** on `(generation, state, version)`. A stale caller changes nothing.
+`ctx` carries `now`, the event `reason`, and when needed `checkId`, `releaseAfter` or `keptUntil`. The function is pure: it returns the row update and the event, and the caller writes both.
+
+- **Compare-and-set** on `(generation, state, version)`, checked before the table. A stale caller changes nothing and gets `stale` (412 over REST). The caller's `UPDATE` uses the same three values in its `WHERE`.
 - **Version** is bumped on every accepted change and is the row's ETag.
-- **One `events` row** is written in the same SQL transaction, with the evidence snapshot id.
+- **One `events` row** is written in the same SQL transaction. `checkId`, the evidence snapshot, is required wherever the condition is a check result: a check recorded, approve (the evidence the user saw), a re-check during grace, `approved` to `releasing`, and `releasing` to `released` (except `gone-upstream`).
+- **No-ops.** A check that gives the row's current class, and a re-check during grace that still gives a releasable class, are accepted with no version bump and no event. Generation, state and version are still compared. The check row records that the check ran.
+- **Side fields.** `approved_from` and `release_after` are set on approve and kept through `releasing`, so `releasing` to `approved` returns the approval as it was. Every other change clears them. A settings change therefore cancels any approval in grace. `kept_until` is set on keep and cleared by every other change.
+- **A new row** starts at version 1 and generation 0. Requesting a check bumps the generation; that is not a state change and is not done by `transition`.
 - **The model actor** can create an `unknown` row and nothing else. It has no path to `approved`, `releasing`, `released` or `kept`.
 
 **Generation.** Each requested check gets a new generation. Workflow params, check rows and release attempts carry it, and every write compares it. A late step from an older run exits without writing.
@@ -209,7 +217,7 @@ settings(id PK CHECK (id = 1), saas_target, apex_ips_json, grace_days_abandoned,
          grace_days_captive, demo_mode, inventory_source, updated_at)
 
 hostnames(id PK, hostname, generation, state, version, customer_ref, customer_status,
-          routes_to_us, not_routing_since, release_after, kept_until,
+          routes_to_us, not_routing_since, release_after, approved_from, kept_until,
           inventory_ref, consecutive_dns_errors, last_checked_at, created_at, updated_at)
   UNIQUE (hostname) WHERE state <> 'released'  -- import: one live row per hostname
   INDEX (created_at, id)                       -- list: cursor paging
@@ -241,7 +249,7 @@ All routes are under `/api/v1` and scoped to the cookie's visitor. State-changin
 
 | Method   | Path                               | Notes                                                                                                                                             |
 | -------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| GET, PUT | `/settings`                        | Target, apex IPs, grace periods. `PUT` requires `If-Match` and resets every non-terminal hostname to `unknown`                                    |
+| GET, PUT | `/settings`                        | Target, apex IPs, grace periods. `PUT` needs `If-Match`; 409 while any row is `releasing`; else resets class and `approved` rows to `unknown`     |
 | POST     | `/hostnames:import`                | Up to 200 rows: `hostname`, optional `customer_ref`, `customer_status`. Upsert by hostname; a repeat import changes nothing that is already equal |
 | GET      | `/hostnames?state&limit&cursor`    | `{ items, next_cursor }`. Cursor is opaque                                                                                                        |
 | GET      | `/hostnames/{id}`                  | `ETag: "<id>.<version>"`. `If-None-Match` gives 304                                                                                               |
