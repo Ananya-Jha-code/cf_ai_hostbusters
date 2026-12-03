@@ -144,3 +144,63 @@ me git status, and commit on branch m0-spikes:
 "spike A: DoH JSON format confirmed; fixtures; DESIGN §12 updated".
 Don't push yet.
 </pasted_content id="4f35">
+
+### 2026-12-02T10:08:24.721Z (session fe015f5f)
+
+<pasted_content id="082b">
+Read .claude/CLAUDE.md and docs/DESIGN.md sections 9, 14 and 18. Spike C,
+on branch m0-spikes.
+
+Build it like spike A: a standalone Worker under spikes/workflow/ with its
+own wrangler.jsonc (a minimal Agent subclass as a SQLite Durable Object,
+one Workflow binding, no AI binding), run locally with wrangler dev so no
+login is needed. The main app stays untouched.
+
+Answer these, recording exact outputs:
+1. A minimal AgentWorkflow from agents/workflows sleeps 10 s, then calls an
+   agent method over this.agent RPC that writes "done" to the agent's
+   SQLite. Does the callback arrive, and on the agent addressed by name?
+2. runWorkflow with a caller-chosen id: start the same id twice while it's
+   running, and again after it has completed. Record exactly what is thrown
+   each time, and whether a cf_agents_workflows row is left behind.
+3. schedule() a callback 60 s out, stop wrangler dev, restart it, and
+   check whether the callback still fires. You can do the restart
+   yourself.
+4. Against the main app: run vite build and confirm SweepAgent's
+   constructor.name is preserved in the output.
+Plan first. Afterwards: record results in spikes/README.md, list the
+DESIGN.md changes they imply (ask before editing), and don't commit yet.
+</pasted_content id="082b">
+
+### 2026-12-02T10:18:40.085Z (session fe015f5f)
+
+<task-notification>
+<task-id>bsh7tzpxi</task-id>
+<tool-use-id>toolu_012rmXwtEqw7hJjXMeZDfPAP</tool-use-id>
+<output-file>C:\Users\anany\AppData\Local\Temp\claude\91736eeec8cd7d0f\fe015f5f-35f8-41f6-be88-e9c89e0b03d5\tasks\bsh7tzpxi.output</output-file>
+<status>failed</status>
+<summary>Background command "Restart spike worker after due time passed" failed with exit code 1</summary>
+</task-notification>
+
+### 2026-12-03T03:33:32.904Z (session fe015f5f)
+
+<pasted_content id="082b">
+Make edits 1, 2, 3, 5 and 6. For 4: don't rely on
+cf_agents_workflows.status; our check rows are the record of truth
+(say so in §14). Don't call step.reportComplete() for now.
+
+Add to §14: duplicate-start detection lives in one helper,
+isAlreadyExistsError(e), matching "instance.already_exists", with a unit
+test in Milestone 1 using the exact message recorded in spike C, so a
+change in the SDK's wording fails a test instead of silently breaking.
+
+Then run npm run check and commit on m0-spikes:
+"spike C: workflow callback, duplicate ids, schedule after restart,
+class names; DESIGN §9/§14/§18 updated". Don't push yet.
+</pasted_content id="082b">
+
+### 2026-12-03T03:37:21.473Z (session fe015f5f)
+
+Yes, add the isAlreadyExistsError test to the §19 unit-test table and the
+Milestone 1 row. If the formatter re-pads the whole table, that's fine.
+Amend it into be99f80 (not pushed yet), then run npm run check.

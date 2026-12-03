@@ -1,0 +1,20 @@
+// Spike C: AgentWorkflow callback, caller-chosen ids, schedule() after restart.
+// Local only (wrangler dev); never deployed. No AI binding, no assets.
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  "name": "hostbusters-spike-workflow",
+  "main": "worker.ts",
+  "compatibility_date": "2026-06-11",
+  "compatibility_flags": ["nodejs_compat"],
+  "durable_objects": {
+    "bindings": [{ "class_name": "SpikeAgent", "name": "SpikeAgent" }]
+  },
+  "migrations": [{ "new_sqlite_classes": ["SpikeAgent"], "tag": "v1" }],
+  "workflows": [
+    {
+      "name": "hostbusters-spike-workflow",
+      "binding": "SPIKE_WORKFLOW",
+      "class_name": "SpikeWorkflow"
+    }
+  ]
+}

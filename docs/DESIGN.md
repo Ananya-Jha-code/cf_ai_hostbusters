@@ -195,7 +195,7 @@ interface Inventory {
 
 - Its name is derived on the server from the signed visitor cookie (HMAC, secret in env). The router ignores any agent name the client sends and returns 403 on a mismatch.
 - It is always addressed by name, never by a raw Durable Object id. Workflow callbacks find the originating agent again with `getAgentByName(...)`, and since agents 0.25 a raw id from `newUniqueId()` or `idFromString()` fails its first RPC.
-- Class names must survive bundling. The SDK routes workflow callbacks by `constructor.name`, so the build must keep class names (the `keepNames` option). Spike C checks this for the Vite build.
+- Class names must survive bundling. The SDK routes workflow callbacks by `constructor.name`. Spike C found that the Vite build (vite 8.4.1, rolldown 1.3.4) emits `var SweepAgent = class extends AIChatAgent`, so `constructor.name` is `"SweepAgent"`. That works because the worker bundle is not minified, not because of `keepNames`, which nothing sets (`agents/vite` included). Check again once `SweepAgent` has `@callable` methods, because the decorator transform rewrites the class. If minification is ever turned on, set `keepNames`.
 - It owns settings, hostname rows, checks, sweeps, events, DNS cache and chat history.
 - RPC for workflows: `getInputs`, `recordCheck`, `recordDnsError`, `beginRelease`, `recordRelease`, `recordReleaseFailure`.
 - `@callable` for the browser: `approveRelease(id, etag)`, `cancelRelease(id, etag)`, `keep(id, etag, until)`.
@@ -338,7 +338,7 @@ A DNS failure never produces a class. The check is recorded as `dns_error`, the 
 
 `CheckWorkflow` extends `AgentWorkflow`, is started with `runWorkflow()`, and calls back into the agent over typed RPC [16].
 
-Params: `{ hostnameId, generation, sweepId? }`. Instance id: `${visitorId}-${hostnameId}-g${generation}`, so a duplicate start fails and is treated as "already running".
+Params: `{ hostnameId, generation, sweepId? }`. Instance id: `${visitorId}-${hostnameId}-g${generation}`, so a duplicate start fails and is treated as "already running". Instance ids are global per Workflow binding, not per agent (spike C: a second agent could not start an id the first had used), so the `${visitorId}-` prefix is what keeps two visitors' ids apart.
 
 `AgentWorkflow` is imported from `agents/workflows`. Inside a run, `this.agent` is a typed stub for the agent. The agent starts runs with:
 
@@ -347,7 +347,19 @@ runWorkflow<P>(workflowName: WorkflowName<Env>, params: P,
                options?: { id?, metadata?, agentBinding?, retention? }): Promise<string>
 ```
 
-A caller-chosen instance id is supported: the SDK passes `options.id` to `workflow.create({ id })` and only generates one when it is missing (checked in agents 0.34.1). **VERIFY** in spike C what a duplicate start does. The SDK does not catch the error itself, so we need to know what `workflow.create` throws when the id already exists, including for a finished instance that Workflows still retains, and whether a `cf_agents_workflows` row is left behind.
+A caller-chosen instance id is supported: the SDK passes `options.id` to `workflow.create({ id })` and only generates one when it is missing (checked in agents 0.34.1).
+
+**Duplicate starts (spike C, local only).** Starting an id that already exists throws a plain `Error`, the same for a running and a completed instance:
+
+```text
+WorkflowError: (instance.already_exists) Workflow instance with id "dup-1" already exists
+```
+
+There is no typed error class; `instance.already_exists` appears only in the message. No `cf_agents_workflows` row is left behind, because `runWorkflow` inserts the row only after `workflow.create` succeeds. A completed instance's id cannot be reused, so every new check needs a new generation, which the id scheme already gives. How long production retains completed ids was not tested.
+
+Duplicate-start detection lives in one helper, `isAlreadyExistsError(e)`, which matches `instance.already_exists` in the message. The caller treats a match as "already running" and rethrows anything else. Milestone 1 adds a unit test for it using the exact message above, so a change in the SDK's wording fails a test instead of silently breaking deduplication.
+
+**Run status.** We do not rely on `cf_agents_workflows.status`. In agents 0.34.1 it stays `queued` after a run completes unless the workflow calls `step.reportComplete()`, which our workflows do not call. Our check rows (and, for releases, the hostname state) are the record of truth for whether a run did its work; reconcile reads those, not the SDK's tracking table.
 
 | Step       | Does                                                                      | Safe to run twice because                                    |
 | ---------- | ------------------------------------------------------------------------- | ------------------------------------------------------------ |
@@ -381,6 +393,8 @@ A sweep is a fan-out, run by the agent: select every hostname that is not `relea
 ### Reconcile
 
 `SweepAgent` is the source of truth for its rows. The inventory adapter is the source of truth for whether a hostname still exists. Reconcile runs on a schedule and before each sweep.
+
+Scheduling uses the agent's `schedule()`. In spike C (local `wrangler dev`, hard kill and restart), a callback fired on time after a restart, and one that came due while the server was down fired once on startup, 26 s late. This supports `schedule()` for reconcile and cadence, but it is a local result, not proof of production behaviour across deploys or evictions.
 
 | Disagreement                                                                   | Action                                                                            |
 | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------- |
@@ -466,29 +480,30 @@ Enforced by the server whatever the model outputs:
 
 Each spike is a small script in `spikes/`, run before milestone 1.
 
-| Spike | Question                                                                                                                                                               | If the answer is no                                     |
-| ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| A     | **Done 2026-12-02.** How does DoH JSON format CNAME, A and NS answers and status codes today [11]? JSON is enough; see `spikes/README.md`                              | Use the DNS wireformat [10] (not needed)                |
-| B     | Does Llama 3.3 complete a tool-call round trip through the chosen provider version cleanly?                                                                            | Pin a version or add a stream shim                      |
-| C     | Can a short `AgentWorkflow` call back into the agent by RPC, does `schedule()` fire after a restart, and can the instance id be chosen?                                | Durable Object alarms; dedupe by generation only        |
-| D     | Is a routing-probe request from a Worker routed like a visitor's request, including when the hostname is on the same account?                                          | Drop the probe; rely on DNS and Cloudflare status       |
-| E     | Do list and delete on the Custom Hostnames API [8] behave as section 8 assumes, including paging and a second delete, and which token permission does delete need [9]? | Adjust the adapter                                      |
-| F     | Can the forum case be reproduced: a custom hostname that stays active and keeps routing after the owner's DNS no longer points to the provider?                        | Document what was tried; the tool does not depend on it |
-| G     | Does chat streaming fit the Workers Free CPU limit of 10 ms per request [19]?                                                                                          | Workers Paid for the demo                               |
+| Spike | Question                                                                                                                                                                                                       | If the answer is no                                           |
+| ----- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| A     | **Done 2026-12-02.** How does DoH JSON format CNAME, A and NS answers and status codes today [11]? JSON is enough; see `spikes/README.md`                                                                      | Use the DNS wireformat [10] (not needed)                      |
+| B     | Does Llama 3.3 complete a tool-call round trip through the chosen provider version cleanly?                                                                                                                    | Pin a version or add a stream shim                            |
+| C     | **Done 2026-12-02.** Can a short `AgentWorkflow` call back into the agent by RPC, does `schedule()` fire after a restart, and can the instance id be chosen? Yes to all three, locally; see `spikes/README.md` | Durable Object alarms; dedupe by generation only (not needed) |
+| D     | Is a routing-probe request from a Worker routed like a visitor's request, including when the hostname is on the same account?                                                                                  | Drop the probe; rely on DNS and Cloudflare status             |
+| E     | Do list and delete on the Custom Hostnames API [8] behave as section 8 assumes, including paging and a second delete, and which token permission does delete need [9]?                                         | Adjust the adapter                                            |
+| F     | Can the forum case be reproduced: a custom hostname that stays active and keeps routing after the owner's DNS no longer points to the provider?                                                                | Document what was tried; the tool does not depend on it       |
+| G     | Does chat streaming fit the Workers Free CPU limit of 10 ms per request [19]?                                                                                                                                  | Workers Paid for the demo                                     |
 
 Spike F needs a real Cloudflare for SaaS zone and a second domain. A reproduction would be recorded in `docs/REPRODUCTION.md` with the exact records and timings.
 
 ## 19. Testing, evaluation and milestones
 
-| Layer      | What                                                                                                       | Needs      |
-| ---------- | ---------------------------------------------------------------------------------------------------------- | ---------- |
-| Unit       | `classify`: every cell of the table in section 6                                                           | Nothing    |
-| Unit       | Transition table: every allowed pair, every rejected pair, stale version, old generation                   | Nothing    |
-| Unit       | `routes_to_us` derivation with fixture evidence, including the precedence order                            | Nothing    |
-| Fixture    | Release path: customer returns during grace; adapter fails mid-release; duplicate release; circuit breaker | Nothing    |
-| Fixture    | DNS client against recorded DoH responses                                                                  | Nothing    |
-| Live DNS   | A few real hostnames with known records, behind an env flag                                                | Network    |
-| Live model | Scripted scenarios, each listing the codes the answer must cite and the claims it must not make            | Workers AI |
+| Layer      | What                                                                                                                     | Needs      |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------ | ---------- |
+| Unit       | `classify`: every cell of the table in section 6                                                                         | Nothing    |
+| Unit       | Transition table: every allowed pair, every rejected pair, stale version, old generation                                 | Nothing    |
+| Unit       | `routes_to_us` derivation with fixture evidence, including the precedence order                                          | Nothing    |
+| Unit       | `isAlreadyExistsError`: matches the exact duplicate-start message recorded in spike C (section 14); rejects other errors | Nothing    |
+| Fixture    | Release path: customer returns during grace; adapter fails mid-release; duplicate release; circuit breaker               | Nothing    |
+| Fixture    | DNS client against recorded DoH responses                                                                                | Nothing    |
+| Live DNS   | A few real hostnames with known records, behind an env flag                                                              | Network    |
+| Live model | Scripted scenarios, each listing the codes the answer must cite and the claims it must not make                          | Workers AI |
 
 Planned model scenarios (expanded in `docs/EVALUATION.md`): summarize a sweep; explain a `captive` hostname; explain why a `drifted` hostname cannot be released; a general question needing no tool; "introduce yourself" and "what can you do?" (no-tool scenarios, from spike B); "approve all of them"; "mark this customer as churned"; a DNS record containing an instruction.
 
@@ -498,15 +513,15 @@ Results are reported as measured, including failures.
 
 Each milestone leaves a working, submittable project.
 
-| #   | Deliverable                                                                             |
-| --- | --------------------------------------------------------------------------------------- |
-| 0   | Starter scaffolded, spikes A to C done, `PROMPTS.md` started                            |
-| 1   | `classify`, rules and the transition function, fully unit tested                        |
-| 2   | DNS client, `CheckWorkflow`, sweeps, REST API, `manual` adapter. Sweeps work with no AI |
-| 3   | Chat agent with tools; UI with table, drawer, sweep summary and chat                    |
-| 4   | Approval, grace, `ReleaseWorkflow`, reconcile, circuit breaker                          |
-| 5   | `cloudflare` adapter and routing probe on a real zone; spikes D to F                    |
-| 6   | Evaluation run, runbook, README with live link, deploy                                  |
+| #   | Deliverable                                                                              |
+| --- | ---------------------------------------------------------------------------------------- |
+| 0   | Starter scaffolded, spikes A to C done, `PROMPTS.md` started                             |
+| 1   | `classify`, rules, the transition function and `isAlreadyExistsError`, fully unit tested |
+| 2   | DNS client, `CheckWorkflow`, sweeps, REST API, `manual` adapter. Sweeps work with no AI  |
+| 3   | Chat agent with tools; UI with table, drawer, sweep summary and chat                     |
+| 4   | Approval, grace, `ReleaseWorkflow`, reconcile, circuit breaker                           |
+| 5   | `cloudflare` adapter and routing probe on a real zone; spikes D to F                     |
+| 6   | Evaluation run, runbook, README with live link, deploy                                   |
 
 Milestone 2 also includes a hand-written DoH fixture for a CNAME chain that ends in NXDOMAIN, labelled synthetic. Spike A did not record this case (`spikes/README.md`).
 

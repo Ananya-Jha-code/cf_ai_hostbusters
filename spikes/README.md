@@ -146,3 +146,94 @@ The model re-ran the previous turn's tool call from history. No call in this tur
 
 - A scripted, repeatable run with saved transcripts. The starter's demo tools are left unchanged for now.
 - Re-test rows 2 and 3 once the HostBusters tools and `system.v1.ts` exist.
+
+## Spike C (AgentWorkflow callback, instance ids, schedule after restart)
+
+**Question (DESIGN §18):** Can a short `AgentWorkflow` call back into the agent by RPC, does `schedule()` fire after a restart, and can the instance id be chosen? Also (DESIGN §9): does the Vite build keep `SweepAgent`'s class name?
+
+**Answer:** Yes to all four, locally. The callback reaches the agent addressed by name. A caller-chosen id works, and any duplicate start throws `instance.already_exists`, whether the instance is running or complete and whichever agent starts it, with no tracking row left behind. A scheduled callback fires after a hard kill and restart, including one that came due while the server was down. The Vite build keeps `SweepAgent` as the class name. Two findings beyond the questions: the tracking row's status never leaves `queued` unless the workflow calls `step.reportComplete()`, and the duplicate-start error is a plain `Error` that can only be recognised by its message.
+
+**How it was run:** A standalone Worker, [`spikes/workflow/worker.ts`](workflow/worker.ts), with its own [`wrangler.jsonc`](workflow/wrangler.jsonc): one SQLite Durable Object `SpikeAgent` (a plain `Agent`, no decorators) and one Workflow binding `SPIKE_WORKFLOW` → `SpikeWorkflow`, with no AI binding. It was never deployed. `SpikeWorkflow` runs `step.sleep("wait", "10 seconds")`, then `step.do("callback", …)`, which calls `this.agent.markDone(workflowId)`. `markDone` writes a `done` row with `this.name` to the agent's own `spike_log` table. Routes are `/agent/:name/{start[?id=],schedule?s=,status?id=,dump}`, and every one resolves the agent with `getAgentByName`. `start` catches anything `runWorkflow` throws inside the agent and returns its constructor, `name` and `message`. `dump` returns `spike_log`, `cf_agents_workflows` and `getSchedules()`.
+
+```sh
+npx wrangler dev -c spikes/workflow/wrangler.jsonc --port 8798 --persist-to .wrangler/spike-c
+curl "http://127.0.0.1:8798/agent/alice/start?id=dup-1"
+```
+
+**Runs locally.** Everything here ran in Miniflare's local Workflows and Durable Objects on the developer's machine. The duplicate-id and restart results show how the local implementation behaves. They do not prove production behaviour: in particular, how long Workflows retains a completed instance id, and how production alarms behave across a deploy or eviction, were not tested.
+
+**Run:** 2026-12-02 (times below are UTC), `wrangler` 4.168.0, `miniflare` 5.20261123.1-beta, `agents` 0.34.1, `vite` 8.4.1, `rolldown` 1.3.4, `@cloudflare/vite-plugin` 1.70.2. `npm run check` passes with the spike included (tsc covers `spikes/`).
+
+### 1. Callback over `this.agent` RPC
+
+| Time     | Action                    | Result                                                                                 |
+| -------- | ------------------------- | -------------------------------------------------------------------------------------- |
+| 10:14:30 | `alice/start` (no id)     | `{"ok":true,"workflowId":"wf_ncnfGUkuxt_Su4jMjmeAb"}`                                  |
+| 10:14:40 | (the workflow's callback) | alice `spike_log`: `{"at":"2026-12-02T10:14:40.922Z","what":"done","agent":"alice",…}` |
+| 10:14:46 | `bob/dump`                | `{"agent":"bob","spike_log":[],"workflows":[],"schedules":[]}`                         |
+| later    | `status?id=wf_ncnf…`      | `{"status":"complete",…,"output":{"agent":"alice"}}`                                   |
+
+The callback arrived 10.9 s after the start (10 s sleep), on the agent named `alice` (`this.name` inside `markDone`), and not on `bob`.
+
+**Finding: the tracking row stays `queued`.** After the instance was `complete`, alice's `cf_agents_workflows` row still had `"status":"queued"`. Reading `agents` 0.34.1 explains it. The row only moves to `complete` in `onWorkflowCallback` on a `complete` callback, which the workflow sends only when it calls `step.reportComplete(result)`. Returning from `run()` sends nothing. Errors are reported automatically (`_runWithErrorReporting`). Progress callbacks move the row to `running`. The `reportComplete` path was read in the code, not exercised in this spike.
+
+### 2. Caller-chosen id and duplicate starts
+
+All three failing calls returned this, verbatim (caught inside the agent, around `runWorkflow`):
+
+```json
+{
+  "ctor": "Error",
+  "name": "Error",
+  "message": "WorkflowError: (instance.already_exists) Workflow instance with id \"dup-1\" already exists"
+}
+```
+
+| Time     | Action                                       | Result                             |
+| -------- | -------------------------------------------- | ---------------------------------- |
+| 10:15:03 | `alice/start?id=dup-1`                       | `{"ok":true,"workflowId":"dup-1"}` |
+| 10:15:06 | `alice/start?id=dup-1` (instance `running`)  | The error above                    |
+| 10:15:06 | `bob/start?id=dup-1` (alice's run `running`) | The error above                    |
+| 10:15:14 | (callback)                                   | alice `spike_log`: `done`, `dup-1` |
+| 10:15:21 | `alice/start?id=dup-1` (instance `complete`) | The error above                    |
+| 10:15:21 | `bob/start?id=dup-1` (instance `complete`)   | The error above                    |
+
+Rows left behind: none. After all five calls alice had exactly one `dup-1` row (from the successful start; still `queued`, see above) and bob had no rows. This matches the SDK code: `runWorkflow` awaits `workflow.create({ id })` before it inserts into `cf_agents_workflows`, so a rejected create writes nothing. The SDK's own `Workflow with ID "…" is already being tracked` error (row `UNIQUE` conflict) was never reached.
+
+What is thrown is a plain `Error` (`constructor.name` and `name` both `Error`). The code `instance.already_exists` appears only inside `message`. There is no typed error class to `instanceof` against.
+
+Instance ids are global per Workflow binding, not per agent: bob could not reuse alice's id while the instance was running or after it completed. Retention of completed ids in production (and so whether an id can ever be reused) was not tested.
+
+### 3. `schedule()` across a restart
+
+The server was stopped with `taskkill /T /F` on the `wrangler dev` process tree (a hard kill, not a graceful shutdown), then restarted with the same `--persist-to` directory. No request was sent to the agent between the restart and the check, so a request can't be what woke it.
+
+| Run | Scheduled at               | Due      | Server down       | Restart ready | Fired at         |
+| --- | -------------------------- | -------- | ----------------- | ------------- | ---------------- |
+| A   | 10:15:28 (`carol`, `s=60`) | 10:16:28 | 10:15:48–10:16:02 | 10:16:02      | **10:16:28.041** |
+| B   | 10:17:01 (`dave`, `s=30`)  | 10:17:31 | 10:17:05–10:17:58 | 10:17:58      | **10:17:57.543** |
+
+- **A (restart before the due time):** fired on time, and `getSchedules()` was empty afterwards.
+- **B (due time passed while down):** fired 26 s late, during startup (before wrangler printed Ready), exactly once. It was not dropped.
+
+A first attempt to stop the server with the harness's background-task stop killed only the shell. On Windows the `wrangler`/`workerd` children kept running and kept serving. The restart test only counts once the port is confirmed closed.
+
+### 4. `SweepAgent` class name in the Vite build
+
+`npx vite build` in the main app (unchanged) wrote the worker bundle to `dist/cf_ai_hostbusters/index.js`: 78,534 lines, **not minified** with the current config. The class is emitted as:
+
+```js
+// src/server.ts
+var SweepAgent = class extends AIChatAgent {
+```
+
+and exported as `export { SweepAgent, worker_entry_default as default }`. An anonymous class expression bound by `var` gets its `name` from the binding, so `constructor.name` is `"SweepAgent"`. Checked in Node: `var SweepAgent = class extends Object {}; new SweepAgent().constructor.name` → `SweepAgent`. Nothing in the bundle redefines `name` on it. The `agents/vite` plugin does not set `keepNames`. Names survive only because the worker build is not minified.
+
+Not covered: `SweepAgent` has no `@callable` methods yet, so the Babel decorator transform (`agents/vite`) was not applied to it. That transform rewrites decorated classes, so check again once `@callable` is added (M1).
+
+### Untested
+
+- Production behaviour of everything above (see the "Runs locally" note), especially completed-id retention and alarms across deploys.
+- A workflow mid-`step.sleep` across a `wrangler dev` restart.
+- `step.reportComplete()` actually moving the tracking row to `complete`.
+- The class name after `@callable` decorators are added, or if minification is ever turned on.
