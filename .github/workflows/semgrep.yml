@@ -19,12 +19,6 @@ jobs:
       - uses: actions/checkout@v5
         with:
           fetch-depth: 1
-      - id: cache-semgrep
-        uses: actions/cache@v5
-        with:
-          path: ~/.local
-          key: semgrep-1.160.0-pipx-${{ runner.os }}
-      - if: steps.cache-semgrep.outputs.cache-hit != 'true'
-        run: pipx install semgrep==1.160.0
-      - run: echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+      - run: pipx install semgrep==1.160.0
+      - run: semgrep --version
       - run: semgrep scan --config=auto
