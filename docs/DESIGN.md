@@ -130,6 +130,8 @@ Two independent facts are established for each hostname.
 | unknown         | no, for less than 7 days | `watching`  | Too early to say                                     | Re-check                           |
 | unknown         | yes or cannot_tell       | `healthy`   | No evidence of a problem                             | None                               |
 
+If the customer status is `unknown`, routing is `no` and `not_routing_since` is missing, the class is `watching`: inconsistent data never yields a releasable class.
+
 `captive` is the case behind the forum posts: the provider's records say the customer is gone, and the registration keeps pulling in the domain's traffic.
 
 ## 7. Hostname state machine
@@ -138,30 +140,38 @@ States: `unknown`, `healthy`, `watching`, `drifted`, `suspect`, `abandoned`, `ca
 
 `released` is terminal. Importing the same hostname again creates a new row with a new generation.
 
-| From                               | To                                                                  | Who         | Condition                                                                                                                                      |
-| ---------------------------------- | ------------------------------------------------------------------- | ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| (none)                             | `unknown`                                                           | user, model | Valid hostname, under quota, no live row for it                                                                                                |
-| any class state                    | `healthy`, `watching`, `drifted`, `suspect`, `abandoned`, `captive` | system      | A check for the current generation was recorded; class from section 6                                                                          |
-| `suspect`, `abandoned`, `captive`  | `approved`                                                          | user        | Approve click (`@callable`) or REST with `If-Match`. Sets `release_after` to now plus the grace period                                         |
-| `approved`                         | `healthy`, `drifted`                                                | system      | A re-check during grace finds customer status `active` or routing restored for a non-churned customer. The approval is cancelled automatically |
-| `approved`                         | previous class                                                      | user        | Cancel click                                                                                                                                   |
-| `approved`                         | `releasing`                                                         | system      | `release_after` has passed and the final re-check still gives a releasable class                                                               |
-| `releasing`                        | `released`                                                          | system      | The adapter confirms the hostname is gone                                                                                                      |
-| `releasing`                        | `approved`                                                          | system      | The adapter failed after all retries; reconcile will try again                                                                                 |
-| any except `releasing`, `released` | `kept`                                                              | user        | "Keep" with a review date. Suppresses proposals until then                                                                                     |
-| `kept`                             | `unknown`                                                           | schedule    | Review date reached                                                                                                                            |
+| From                               | To                                | Who         | Condition                                                                                                                                                                   |
+| ---------------------------------- | --------------------------------- | ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| (none)                             | `unknown`                         | user, model | Valid hostname, under quota, no live row for it                                                                                                                             |
+| `unknown` or any class state       | any class state                   | system      | A check for the current generation was recorded; class from section 6. The same class again is a no-op                                                                      |
+| `suspect`, `abandoned`, `captive`  | `approved`                        | user        | Approve click (`@callable`) or REST with `If-Match`. Sets `release_after` to now plus the grace period, and `approved_from` to the state being approved                     |
+| `approved`                         | `healthy`, `watching`, `drifted`  | system      | A re-check during grace gives a class that is not releasable. The approval is cancelled automatically                                                                       |
+| `approved`                         | `suspect`, `abandoned`, `captive` | system      | A re-check during grace gives a releasable class, even a different one (for example `abandoned` to `captive`). A no-op: the row stays `approved`, `release_after` unchanged |
+| `approved`                         | `approved_from`                   | user        | Cancel click. The target must be exactly `approved_from`                                                                                                                    |
+| `approved`                         | `releasing`                       | system      | `release_after` has passed and the final re-check still gives a releasable class                                                                                            |
+| `releasing`                        | `released`                        | system      | The adapter confirms the hostname is gone                                                                                                                                   |
+| `releasing`                        | `approved`                        | system      | The adapter failed after all retries; reconcile will try again                                                                                                              |
+| any except `released`              | `released`                        | system      | Reconcile finds the inventory no longer lists the hostname (section 14). The reason must be `gone-upstream`                                                                 |
+| any except `releasing`, `released` | `kept`                            | user        | "Keep" with a review date. Suppresses proposals until then                                                                                                                  |
+| `kept`                             | `unknown`                         | schedule    | Review date (`kept_until`) has passed                                                                                                                                       |
+| any class state, `approved`        | `unknown`                         | user        | `PUT /settings` (section 11). The reason must be `settings-changed`. `kept`, `releasing`, `released` and `unknown` rows are not reset                                       |
 
 Every other change is rejected with 409 `invalid-transition`.
 
-One function enforces the table:
+One function enforces the table, which is written as data in `src/core/transition.ts`:
 
 ```ts
-transition(row, to, actor, expected: { generation, state, version }): Result
+transition(row, to, actor, expected: { generation, state, version }, ctx): Result
 ```
 
-- **Compare-and-set** on `(generation, state, version)`. A stale caller changes nothing.
+`ctx` carries `now`, the event `reason`, and when needed `checkId`, `releaseAfter` or `keptUntil`. The function is pure: it returns the row update and the event, and the caller writes both.
+
+- **Compare-and-set** on `(generation, state, version)`, checked before the table. A stale caller changes nothing and gets `stale` (412 over REST). The caller's `UPDATE` uses the same three values in its `WHERE`.
 - **Version** is bumped on every accepted change and is the row's ETag.
-- **One `events` row** is written in the same SQL transaction, with the evidence snapshot id.
+- **One `events` row** is written in the same SQL transaction. `checkId`, the evidence snapshot, is required wherever the condition is a check result: a check recorded, approve (the evidence the user saw), a re-check during grace, `approved` to `releasing`, and `releasing` to `released` (except `gone-upstream`).
+- **No-ops.** A check that gives the row's current class, and a re-check during grace that still gives a releasable class, are accepted with no version bump and no event. Generation, state and version are still compared. The check row records that the check ran.
+- **Side fields.** `approved_from` and `release_after` are set on approve and kept through `releasing`, so `releasing` to `approved` returns the approval as it was. Every other change clears them. A settings change therefore cancels any approval in grace. `kept_until` is set on keep and cleared by every other change.
+- **A new row** starts at version 1 and generation 0. Requesting a check bumps the generation; that is not a state change and is not done by `transition`.
 - **The model actor** can create an `unknown` row and nothing else. It has no path to `approved`, `releasing`, `released` or `kept`.
 
 **Generation.** Each requested check gets a new generation. Workflow params, check rows and release attempts carry it, and every write compares it. A late step from an older run exits without writing.
@@ -207,7 +217,7 @@ settings(id PK CHECK (id = 1), saas_target, apex_ips_json, grace_days_abandoned,
          grace_days_captive, demo_mode, inventory_source, updated_at)
 
 hostnames(id PK, hostname, generation, state, version, customer_ref, customer_status,
-          routes_to_us, not_routing_since, release_after, kept_until,
+          routes_to_us, not_routing_since, release_after, approved_from, kept_until,
           inventory_ref, consecutive_dns_errors, last_checked_at, created_at, updated_at)
   UNIQUE (hostname) WHERE state <> 'released'  -- import: one live row per hostname
   INDEX (created_at, id)                       -- list: cursor paging
@@ -239,7 +249,7 @@ All routes are under `/api/v1` and scoped to the cookie's visitor. State-changin
 
 | Method   | Path                               | Notes                                                                                                                                             |
 | -------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| GET, PUT | `/settings`                        | Target, apex IPs, grace periods. `PUT` requires `If-Match` and resets every non-terminal hostname to `unknown`                                    |
+| GET, PUT | `/settings`                        | Target, apex IPs, grace periods. `PUT` needs `If-Match`; 409 while any row is `releasing`; else resets class and `approved` rows to `unknown`     |
 | POST     | `/hostnames:import`                | Up to 200 rows: `hostname`, optional `customer_ref`, `customer_status`. Upsert by hostname; a repeat import changes nothing that is already equal |
 | GET      | `/hostnames?state&limit&cursor`    | `{ items, next_cursor }`. Cursor is opaque                                                                                                        |
 | GET      | `/hostnames/{id}`                  | `ETag: "<id>.<version>"`. `If-None-Match` gives 304                                                                                               |
@@ -289,16 +299,30 @@ The CNAME chain comes from the `A` and `AAAA` answers. Spike A showed that an `A
 
 **Deriving `routes_to_us`**, in order of precedence:
 
-1. Probe returned our token: `yes`. Probe returned anything else: `no`.
+1. Probe returned our token: `yes`. Probe returned anything else: `no`. A failed probe is no evidence (`PROBE_FAILED`) and falls through to the next rule.
 2. Cloudflare status is `moved`: `no` [3].
-3. CNAME chain reaches `saas_target`: `yes`. Pointing DNS at the provider's target is how a custom hostname's traffic reaches the provider [4][5].
-4. `H` does not exist, or the CNAME chain ends elsewhere, or addresses fall outside Cloudflare's ranges and outside `apex_ips`: `no`. Cloudflare publishes its ranges as a page, text lists and an API [12]; they are cached for 24 hours with a bundled copy as fallback.
-5. Addresses match `apex_ips`: `yes`. Apex proxying gives a provider its own IPs for customers who cannot use a CNAME [6].
-6. Addresses are in Cloudflare's ranges with no visible CNAME: `cannot_tell`.
+3. Any hop of the CNAME chain is `saas_target`: `yes`. Pointing DNS at the provider's target is how a custom hostname's traffic reaches the provider [4][5].
+4. Any address (A or AAAA) is in `apex_ips`: `yes`. Apex proxying gives a provider its own IPs for customers who cannot use a CNAME [6]. This comes before rule 5 because addresses show where traffic actually lands: a customer may CNAME to a name in their own zone that resolves to the provider's apex IPs. Apex IPs are usually inside Cloudflare's ranges, so it also comes before rule 6.
+5. `no`, when any of these holds:
+   - `H` does not exist.
+   - `H` exists but has no CNAME, no A and no AAAA records.
+   - The CNAME chain ends elsewhere.
+   - Every address is outside Cloudflare's ranges and outside `apex_ips`.
+
+   Cloudflare publishes its ranges as a page, text lists and an API [12]; they are cached for 24 hours with a bundled copy as fallback.
+
+6. Otherwise, meaning no visible CNAME, at least one address in Cloudflare's ranges and none in `apex_ips`: `cannot_tell`. This includes a mix of Cloudflare and other addresses. Partial routing is not evidence of `no`.
+
+Addresses are parsed strictly: IPv4 octets with a leading zero are refused (they are ambiguous), and an IPv4-mapped IPv6 address (`::ffff:a.b.c.d`) is treated as the IPv4 address. An address that does not parse counts as outside both lists. Likewise, a CNAME target that `normalizeName` refuses (for example one containing an invisible character) counts as elsewhere: it never matches `saas_target`. `apex_ips` entries may be single addresses or CIDR ranges.
 
 `not_routing_since` is set the first time the answer is `no` and cleared when it is `yes`. The seven-day threshold in section 6 is measured from it, and mirrors Cloudflare's own seven-day `Moved` window [1][3].
 
-**Hostname normalization.** Trim, lowercase, strip a trailing dot, convert to punycode (UTS #46). At most 253 characters and 63 per label; letters, digits and hyphens with no hyphen at a label edge; at least two labels. IP literals, wildcards, reserved suffixes (`.test`, `.invalid`, `.example`, `.local`, `.internal`, `.localhost`) and bare public suffixes are refused.
+**Hostname normalization.** Trim, lowercase, strip a trailing dot, convert to punycode (UTS #46). At most 253 characters and 63 per label, counted after punycode; letters, digits and hyphens with no hyphen at a label edge; at least two labels. IP literals, wildcards, reserved suffixes (`.test`, `.invalid`, `.example`, `.local`, `.internal`, `.localhost`, `.onion`, `.arpa`) and bare public suffixes are refused.
+
+- UTS #46 (non-transitional) comes from the WHATWG `URL` parser, with no dependency. The parser alone accepts ports, userinfo and IPv4 shorthand (`0x7f.1` becomes `127.0.0.1`), so URL syntax is refused before it and the ASCII result is checked after it.
+- Control, zero-width, invisible and bidi characters are refused, not dropped. UTS #46 alone would silently drop some of them, such as the soft hyphen.
+- Public suffixes come from the ICANN section of the Public Suffix List, vendored as generated data in `src/core/public-suffixes.ts` (MPL-2.0; version and commit in its header) and regenerated by hand with `scripts/update-public-suffixes.mjs`. The private section is not used.
+- `normalizeName` applies the same mechanics without the refusals, for names in DNS answers. `normalizeHostname` adds the refusals, for hostnames entering the inventory.
 
 **DNS text is attacker controlled.** Record values are written by whoever controls the domain. Before they are stored or shown, control, zero-width and bidi characters are stripped and each string is capped at 255 characters.
 
@@ -328,7 +352,7 @@ Rules are pure functions from settings, inputs and evidence to findings:
 | `CUSTOMER_CHURNED`        | The provider's record says the customer left                                                             |
 | `DNS_UNRESOLVABLE`        | Three consecutive checks ended in a DNS error                                                            |
 
-Findings are evidence. They carry no severity. The class comes only from `classify(customer_status, routes_to_us, not_routing_since)`, the table in section 6.
+Findings are evidence. They carry no severity. The class comes only from `classify(customer_status, routes_to_us, not_routing_since, now)`, the table in section 6. `now` and `not_routing_since` are epoch milliseconds; conversion from the stored format happens at the edge. Stored `customer_status` and `routes_to_us` values are parsed with a Zod enum at that edge (Milestone 2); `classify` also throws on an unexpected customer status or `routes_to_us` value rather than return a class for it.
 
 A DNS failure never produces a class. The check is recorded as `dns_error`, the previous state is kept, and the check is retried.
 
@@ -367,6 +391,8 @@ Duplicate-start detection lives in one helper, `isAlreadyExistsError(e)`, which 
 | `collect`  | Evidence from section 12                                                  | Read only; step result is cached by name                     |
 | `evaluate` | Pure rules and `classify`                                                 | Deterministic                                                |
 | `record`   | `recordCheck(id, generation, evidence, findings, class)`                  | `UNIQUE (hostname_id, generation)` plus the generation guard |
+
+`recordCheck` sets `not_routing_since` when routing is `no` and the field is missing, so a row left inconsistent (which `classify` treats as `watching`) is repaired by the next check.
 
 ### ReleaseWorkflow
 
@@ -525,6 +551,10 @@ Each milestone leaves a working, submittable project.
 
 Milestone 2 also includes a hand-written DoH fixture for a CNAME chain that ends in NXDOMAIN, labelled synthetic. Spike A did not record this case (`spikes/README.md`).
 
+Milestone 2 also validates `apex_ips` with `parseCidr` when settings are saved, and validates the Cloudflare ranges list when it is fetched or bundled. A bad entry makes `routesToUs` throw, which fails every check.
+
+Milestone 6 re-runs a few hostname normalization cases in the Workers runtime (punycode, IPv4 shorthand, an invalid `xn--` label, a soft hyphen). Unit tests exercise Node's `URL` parser, and normalization depends on workerd's behaving the same way.
+
 ## 20. Out of scope
 
 - Onboarding, ownership validation and certificate issuance for new hostnames.
@@ -534,6 +564,7 @@ Milestone 2 also includes a hand-written DoH fixture for a CNAME chain that ends
 - Scale beyond a few hundred hostnames per visitor. Section 21 notes what would change.
 - DNSSEC validation, multi-resolver consensus, accounts, billing and team roles. A new browser is a new visitor.
 - MCP. The agent neither connects to MCP servers nor exposes one. Its only tools are the ones in section 15.
+- Internationalized hostnames whose labels need a zero-width joiner or non-joiner (ZWJ, ZWNJ), as some Persian and Indic names do. Normalization refuses every zero-width character (section 12), so these names cannot be imported. This is a known limitation, accepted to keep invisible characters out entirely.
 
 ## 21. Notes on scale
 

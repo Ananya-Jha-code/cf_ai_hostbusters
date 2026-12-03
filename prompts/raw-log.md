@@ -202,3 +202,188 @@ those. After key prompts, draft one-line italic notes on what happened
 (wrong template, audit triage, AI SDK 7 conflict, duplicated-token bug
 and createAI, the formatter changing DESIGN.md meaning, spike findings).
 
+
+### 2026-12-03T04:36:55.540Z (session 01797a65)
+
+<ide_opened_file>The user opened the file c:\Projects\Personal\cf\cf_ai_hostbusters\prompts\raw-log.md in the IDE. This may or may not be related to the current task.</ide_opened_file>
+
+
+<pasted_content id="5e7f">
+Read .claude/CLAUDE.md and docs/DESIGN.md sections 6, 7 and 19. Milestone 1,
+step 1.
+
+First, add Vitest for pure unit tests of src/core/ (Node environment; no
+Workers pool, since src/core has no Cloudflare APIs). Add an npm test
+script and run it in the sanity-check CI workflow.
+
+Then implement classify() from DESIGN §6 as a pure function in
+src/core/classify.ts. Write the tests first in tests/classify.test.ts:
+one case per row of the §6 table, plus the 7-day boundary for unknown
+customers (6 days 23 h, exactly 7 days, 8 days). Show me the tests failing,
+then passing.
+Plan first.
+</pasted_content id="5e7f">
+
+### 2026-12-03T04:50:21.336Z (session 01797a65)
+
+<pasted_content id="5e7f">
+Approved, including vitest@^5.1.2.
+1. Add `now` (epoch ms) to classify(); update the §13 line in DESIGN.md in
+   this change. Storage format is a separate decision; convert at the edge.
+2. Unknown + "no" + null notRoutingSince returns "watching" (fail-safe:
+   never releasable on inconsistent data). Add the test and one sentence to
+   §6, plus a note in §14 that recordCheck sets not_routing_since when it's
+   missing, so the next check repairs it.
+Go ahead. After step 3, review the diff against DESIGN §16 before I commit.
+</pasted_content id="5e7f">
+
+### 2026-12-03T05:06:08.572Z (session 01797a65)
+
+<pasted_content id="5e7f">
+Add an assertNever-style default to classify() that throws on an
+unexpected value, plus a test passing a bad status (cast) that expects a
+throw. Note in DESIGN §13 that stored statuses are parsed with a Zod enum
+at the edge (Milestone 2). Run npm test and npm run check, then commit:
+"M1: Vitest setup; classify() with tests".
+</pasted_content id="5e7f">
+
+### 2026-12-03T05:13:20.720Z (session 01797a65)
+
+Yes: make classify() throw on an unexpected routesToUs value, with a test
+for a churned customer plus a bad routesToUs (the releasable case). Amend
+it into 4f9e656 (not pushed). Run npm test and npm run check.
+
+### 2026-12-03T05:15:27.799Z (session 01797a65)
+
+Quick check, no commit: temporarily remove the assertRoutesToUs() call,
+run only the new test and show it failing, then restore the call and show
+all 17 passing. Confirm git diff is empty afterwards.
+
+### 2026-12-03T05:29:52.877Z (session 01797a65)
+
+<pasted_content id="5e7f">
+Milestone 1, step 2: routesToUs() from DESIGN §12 ("Deriving
+routes_to_us"), as a pure function in src/core/routes.ts. Inputs: parsed
+evidence (CNAME chain, A/AAAA, Cloudflare status, probe result,
+saas_target, apex_ips, Cloudflare IP ranges). Tests first, covering the
+precedence order (probe beats status beats CNAME, and so on), each "no"
+case, apex_ips "yes", and the cannot_tell case. Build evidence for at
+least the CNAME-chain, A-only, NXDOMAIN and Cloudflare cases from the
+spike A fixtures in tests/fixtures/doh/. Keep any DoH-to-evidence parsing
+to a minimal test helper; the real DNS client is Milestone 2. Plan first.
+</pasted_content id="5e7f">
+
+### 2026-12-03T05:41:56.538Z (session 01797a65)
+
+<pasted_content id="5e7f">
+No-commit check: (a) temporarily swap the probe and Cloudflare-status
+rules; (b) separately, move the apex_ips rule back after "CNAME ends
+elsewhere". For each, run tests/routes.test.ts, show which tests fail,
+then restore. Confirm git diff matches the current working tree
+afterwards. Then review the diff against DESIGN §16 and commit:
+"M1: routesToUs() and strict IP/CIDR parsing, with tests".
+</pasted_content id="5e7f">
+
+### 2026-12-03T05:47:51.988Z (session 01797a65)
+
+<ide_opened_file>The user opened the file c:\Projects\Personal\cf\cf_ai_hostbusters\tests\routes.test.ts in the IDE. This may or may not be related to the current task.</ide_opened_file>
+
+
+<pasted_content id="5e7f">
+Before step 3: add to DESIGN §19 under Milestone 2: "Validate apex_ips
+with parseCidr when settings are saved, and validate the Cloudflare ranges
+list when fetched or bundled. A bad entry makes routesToUs throw, which
+fails every check." Amend into fb67182.
+
+Then Milestone 1, step 3: transition() from DESIGN §7 in
+src/core/transition.ts. Encode the transition table as data, not
+if-statements. Compare-and-set on (generation, state, version), bump
+version, return the event row to write in the same transaction. Pure: no
+SQL here, just the decision and the event. Tests first: every allowed pair
+in §7, a sample of rejected pairs (including drifted→approved and
+released→anything), stale version, old generation, wrong actor, and that
+the model actor can only create unknown rows. Plan first.
+</pasted_content id="5e7f">
+
+### 2026-12-03T05:58:44.527Z (session 01797a65)
+
+<pasted_content id="5e7f">
+Approved. Gaps:
+1. Yes: unknown and the six classes are sources for system class changes.
+2. Yes: approved → healthy/watching/drifted by system. Also: if a re-check
+   during grace gives a different releasable class (e.g. abandoned →
+   captive), stay approved as a noop and keep the existing release_after.
+   Add a test for this.
+3. Add now: any state except released → released, system only, reason
+   must be "gone-upstream". Test that other reasons are rejected.
+4. Add approved_from to hostnames (§10); set on approval, cleared on leaving
+   approved; cancel must target exactly approved_from.
+5. Same class → ok with noop: true, no version bump, no event, but
+   generation and version still compared.
+Update DESIGN §7 and §10 for all five. Tests first. After green, do the
+mutation check: remove one allowed rule (approved → releasing) and widen
+one (let the user actor do drifted → approved); show which tests fail
+each time, then restore.
+</pasted_content id="5e7f">
+
+### 2026-12-03T06:06:03.101Z (session 01797a65)
+
+approve all 4
+
+<pasted_content id="5e7f">
+Milestone 1, step 4: hostname normalization from DESIGN §12 in
+src/core/hostname.ts, and isAlreadyExistsError() from §14 in
+src/core/errors.ts. Tests first. For normalization: lowercase, trailing
+dot, punycode (UTS #46), 253 and 63 limits, label rules, at least two
+labels, and refusals (IP literals, wildcards, reserved suffixes, bare
+public suffixes; say how you'll detect public suffixes without a large
+dependency). For isAlreadyExistsError: the exact spike C message, other
+errors, non-Error values. Plan first.
+</pasted_content id="5e7f">
+
+### 2026-12-03T06:12:17.622Z (session 01797a65)
+
+<pasted_content id="5e7f">
+Approved: option (a), ICANN section, and you may run the one-time
+download. Commit the generated file with the PSL version, date and
+MPL-2.0 notice. Refuse zero-width, bidi and control characters.
+Also refuse the .onion and .arpa suffixes (update §12). Add to §19,
+Milestone 6: re-run a few normalization cases in the Workers runtime,
+since unit tests exercise Node's URL parser.
+Tests first. After green: review against §16 and commit:
+"M1: hostname normalization with vendored PSL; isAlreadyExistsError".
+</pasted_content id="5e7f">
+
+<pasted_content id="5e7f">
+Milestone 1: core logic, fully unit tested (no I/O).
+- classify(): §6 table; throws on unexpected inputs.
+- routesToUs(): §12 precedence; apex IPs checked before "CNAME ends
+  elsewhere"; strict IPv4/IPv6 CIDR parsing.
+- transition(): §7 as a data table; every (from, to, actor) combination
+  tested; approved_from enforces cancel targets.
+- Hostname normalization with the ICANN PSL; isAlreadyExistsError.
+Mutation checks confirmed the safety rules are covered by tests.
+</pasted_content id="5e7f">
+
+### 2026-12-03T06:21:33.978Z (session 01797a65)
+
+<pasted_content id="5e7f">
+1. Check whether transition() has the "settings-changed" row (class
+   states, watching, approved → unknown; user only; clears approval
+   fields; kept/releasing/released excluded) and §11's 409 while any row
+   is releasing. If not, add them with tests now.
+2. Commit step 3: "M1: transition() as a data table, with exhaustive
+   tests".
+3. Add to DESIGN §12: a CNAME target that normalizeName refuses counts as
+   "elsewhere" in routing, like an unparseable address. Add to §20 or a
+   README "Known limitations" note: names using ZWJ/ZWNJ (some Persian and
+   Indic IDNs) are refused. Commit as "docs: routing of refused names;
+   known IDN limitation".
+4. Add a Milestone 1 section to PROMPTS.md from prompts/raw-log.md with
+   draft notes; I'll edit them. Don't commit it yet.
+</pasted_content id="5e7f">
+
+### 2026-12-03T06:30:51.920Z (session 01797a65)
+
+Commit PROMPTS.md and prompts/raw-log.md as "docs: prompt history for
+Milestone 1", then push m1-core to origin.
