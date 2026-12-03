@@ -8,7 +8,6 @@ hello
 <ide_opened_file>The user opened the file c:\Projects\Personal\cf\cf_ai_hostbusters\prompts\raw-log.md in the IDE. This may or may not be related to the current task.</ide_opened_file>
 
 
-<pasted_content id="4f35">
 Read .claude/CLAUDE.md and docs/DESIGN.md for context. We're finishing
 Milestone 0 setup. Fixes:
 1. sanity-check.yml: pin actions/setup-node@v7 with node-version: 22.
@@ -18,7 +17,6 @@ Milestone 0 setup. Fixes:
    versions (dev tools only). Then re-run the build, dry-run deploy,
    npm run check and npm audit, and confirm `npm run dev` still starts.
 No other version changes. No commits yet.
-</pasted_content id="4f35">
 
 ### 2026-12-02T08:17:17.371Z (session 53d61135)
 
@@ -31,18 +29,15 @@ Dont fix demo tools yet, instead
 1. create spikes/README.md with a "Spike B (informal chat test)" section recording these results, with the exact inputs and errors above
 2. Update DESIGN.md section 15, tool inputs use z.coerce for numbers and string-first schemas, the no-tool examples are now required, not optional, citing this finding. Section 19 add 
 
-<pasted_content id="4f35">
 "introduce yourself"
    and "what can you do?" as no-tool eval scenarios, with the metric
    "tool calls on no-tool prompts".
 Then answer your earlier questions: yes, update allowScripts; yes, run
 plain npm audit fix (no --force), then re-run check, build and dry-run.
 No commits yet.
-</pasted_content id="4f35">
 
 ### 2026-12-02T08:30:09.653Z (session 53d61135)
 
-<pasted_content id="4f35">
 Yes to all three allowScripts updates. Keep the no-boolean rule.
 
 Here are the exact spike B details from the browser, swap them into
@@ -73,7 +68,6 @@ calls on unrelated prompts, so pruning old tool calls from history matters
 (DESIGN section 15 already prunes; note this as a reason). The browser
 screenshot will be saved as docs/images/spike-b-chat.png.
 No commits yet.
-</pasted_content id="4f35">
 
 ### 2026-12-02T08:40:49.825Z (session 53d61135)
 
@@ -85,7 +79,6 @@ run git push
 
 ### 2026-12-02T08:47:08.745Z (session 53d61135)
 
-<pasted_content id="4f35">
 Yes. Create branch m0-setup and make three commits, showing me the staged
 file list before each:
 1. "chore: Claude Code setup, prompt logging, line endings": .claude/
@@ -99,11 +92,9 @@ Before committing, confirm .gitignore covers .dev.vars, .wrangler/, dist/
 and node_modules/, and grep the staged files for "token", "secret" and my
 account id. Then push the branch to origin and give me the link to open
 a pull request.
-</pasted_content id="4f35">
 
 ### 2026-12-02T09:12:02.950Z (session 53d61135)
 
-<pasted_content id="4f35">
 Read .claude/CLAUDE.md and docs/DESIGN.md sections 12 and 18. First, add
 .claude/settings.local.json to .gitignore.
 
@@ -113,11 +104,9 @@ accept: application/dns-json and returns the raw JSON. Keep it under
 spikes/ and out of the main code paths. Plan first. Then tell me which
 5 hostnames to test that cover: a CNAME chain, an A-only name, NXDOMAIN,
 an NS lookup, and a name on Cloudflare.
-</pasted_content id="4f35">
 
 ### 2026-12-02T09:13:44.764Z (session 53d61135)
 
-<pasted_content id="4f35">
 Approved: standalone spike Worker, and save raw responses as
 tests/fixtures/doh/*.json. Add three cases:
 1. www.microsoft.com with type CNAME (DESIGN §12 queries CNAME per hop;
@@ -129,11 +118,9 @@ Note in spikes/README.md that the spike runs locally, so lookups originate
 from my machine, not Cloudflare's edge; fine for format, not for latency.
 After recording, list any DESIGN.md §12 changes the results imply, but
 ask before editing it.
-</pasted_content id="4f35">
 
 ### 2026-12-02T09:20:24.834Z (session 53d61135)
 
-<pasted_content id="4f35">
 Make all five §12 edits. For SERVFAIL: no retry within a check; record
 as dns_error, cache at most 10 s, and rely on the dns_error cadence in §14
 (1 m, 5 m, 15 m). Only network errors and HTTP 5xx get the one immediate
@@ -143,11 +130,9 @@ synthetic. Update §18 to mark spike A done. Then run npm run check, show
 me git status, and commit on branch m0-spikes:
 "spike A: DoH JSON format confirmed; fixtures; DESIGN §12 updated".
 Don't push yet.
-</pasted_content id="4f35">
 
 ### 2026-12-02T10:08:24.721Z (session fe015f5f)
 
-<pasted_content id="082b">
 Read .claude/CLAUDE.md and docs/DESIGN.md sections 9, 14 and 18. Spike C,
 on branch m0-spikes.
 
@@ -170,7 +155,6 @@ Answer these, recording exact outputs:
    constructor.name is preserved in the output.
 Plan first. Afterwards: record results in spikes/README.md, list the
 DESIGN.md changes they imply (ask before editing), and don't commit yet.
-</pasted_content id="082b">
 
 ### 2026-12-02T10:18:40.085Z (session fe015f5f)
 
@@ -184,7 +168,6 @@ DESIGN.md changes they imply (ask before editing), and don't commit yet.
 
 ### 2026-12-03T03:33:32.904Z (session fe015f5f)
 
-<pasted_content id="082b">
 Make edits 1, 2, 3, 5 and 6. For 4: don't rely on
 cf_agents_workflows.status; our check rows are the record of truth
 (say so in §14). Don't call step.reportComplete() for now.
@@ -197,10 +180,84 @@ change in the SDK's wording fails a test instead of silently breaking.
 Then run npm run check and commit on m0-spikes:
 "spike C: workflow callback, duplicate ids, schedule after restart,
 class names; DESIGN §9/§14/§18 updated". Don't push yet.
-</pasted_content id="082b">
 
 ### 2026-12-03T03:37:21.473Z (session fe015f5f)
 
 Yes, add the isAlreadyExistsError test to the §19 unit-test table and the
 Milestone 1 row. If the formatter re-pads the whole table, that's fine.
 Amend it into be99f80 (not pushed yet), then run npm run check.
+
+### 2026-12-03T03:39:58.422Z (session fe015f5f)
+
+Yes, amend the message to say "DESIGN §9/§14/§18/§19 updated".
+Then create PROMPTS.md: 
+
+Create PROMPTS.md from prompts/raw-log.md. Intro line: Claude (claude.ai)
+for research and design, Claude Code in VS Code (Opus 5.5) for
+implementation. Sections: "Phase 0: Research and design" (leave a
+placeholder, I'll fill it), then "Milestone 0" with my prompts in order,
+verbatim. Note the gap at the start: the first session's prompts weren't
+logged because VS Code was opened on the parent folder; I'll paste
+those. After key prompts, draft one-line italic notes on what happened
+(wrong template, audit triage, AI SDK 7 conflict, duplicated-token bug
+and createAI, the formatter changing DESIGN.md meaning, spike findings).
+
+### 2026-12-03T03:45:56.234Z (session fe015f5f)
+
+<ide_selection>The user selected the lines 21 to 21 from c:\Projects\Personal\cf\cf_ai_hostbusters\prompts\raw-log.md:
+
+This may or may not be related to the current task.</ide_selection>
+Fill the PROMPTS.md TODOs with the text below, keep the formatting style
+you used, drop the "hello" prompt, remove </pasted_content id> tags from everywhere then commit PROMPTS.md and
+prompts/raw-log.md as "docs: prompt history through Milestone 0" on
+m0-spikes. Don't push.
+
+Session 1 prompts (unlogged; VS Code was opened on the parent folder, so
+.claude/settings.json wasn't loaded). Reconstructed from saved transcripts,
+in order:
+1. The scaffold prompt (from my build guide): scaffold from Cloudflare's
+   agents-starter without overwriting docs/, CLAUDE.md, .claude/, LICENSE
+   or README.md; rename the agent to SweepAgent; add the Workers AI binding;
+   .dev.vars in .gitignore; plan first.
+2. "I created the .claude folder"
+3. "where is the gitignore file? create it"
+4. "need to specifically use llama-3.3"
+5. "Fixes before committing: rename the worker to cf-ai-hostbusters in
+   wrangler.jsonc; add .gitattributes with "* text=auto eol=lf"; then tell
+   me which npm audit findings affect code deployed to Cloudflare versus
+   local dev tooling only. Don't change dependency versions yet. Don't
+   format until I say."
+6. The "Go ahead, in this order" prompt: non-breaking fixes for zod,
+   fast-uri, nanoid; upgrade agents to latest with @cloudflare/ai-chat;
+   remove MCP; re-run checks and audit; give me the dev command.
+7. Chose "Move to AI SDK 7", then: "Go with AI SDK 7. Before changing code,
+   check whether workers-ai-provider 4.0.1 fixes the duplicated streaming
+   token bug reported against 4.0.0 (cloudflare/ai issue 663)..."
+8. The decisions prompt: replace workers-ai-provider with createAI; record
+   findings in DESIGN §9/§10/§14/§15; read the two CI workflows; upgrade
+   oxfmt then format; report worker size against the Free limit.
+
+Notes for the TODOs:
+- Wrong template: create-cloudflare with --template cloudflare/agents-starter
+  silently produced a Hello World worker twice on Windows. Claude caught it
+  by inspecting package.json, then cloned the starter directly (commit
+  4ea6a72) and confirmed nothing of mine was overwritten.
+- Audit triage: I asked for deployed vs dev-only findings instead of
+  running audit fix. Claude built the app and searched the bundles: none of
+  the 4 critical findings reached the worker or browser bundle.
+- AI SDK 7 conflict: every agents release from 0.25 needs AI SDK 7's
+  provider package, which the changelog didn't make clear. Claude proved it
+  by test-resolving both version sets in empty folders. I chose AI SDK 7 so
+  the spikes run on the stack we ship.
+- Duplicated tokens: PR #663 showed workers-ai-provider duplicates tokens
+  with Llama 3.3 on our exact setup, the fix was never merged, and the
+  package is deprecated. Switched to createAI; spike B confirmed it streams
+  cleanly.
+- Formatter changing meaning: oxfmt reformatted the finding shape in
+  DESIGN §13 as TypeScript, turning it into a comma expression. Claude
+  caught it with a text-only diff, restored it, and marked the block as
+  text so the formatter skips it.
+- Accepted advisories: after fixes, what remains is ws via
+  wrangler/miniflare/vite-plugin (dev server only; the only fix is a
+  breaking downgrade) and low-severity katex/mermaid/streamdown (installed,
+  not bundled). Nothing remaining is in deployed code.
