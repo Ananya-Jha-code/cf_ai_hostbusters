@@ -1,0 +1,27 @@
+// Integration tests in the Workers runtime (workerd via Miniflare): Durable
+// Objects, SQLite, Workflows and schedule(). See DESIGN §19.
+//
+// Bindings are declared here, not read from wrangler.jsonc: the `wrangler`
+// option would also load .dev.vars. There is deliberately no AI binding, so
+// these tests prove the non-chat paths (sweeps, REST) work with no AI.
+// No network: DoH is served from tests/fixtures/doh/ through a fetch mock.
+import { cloudflareTest } from "@cloudflare/vitest-plugin";
+import agents from "agents/vite";
+import { defineConfig } from "vitest/config";
+
+export default defineConfig({
+  plugins: [
+    agents(),
+    cloudflareTest({
+      main: "./src/server.ts",
+      miniflare: {
+        compatibilityDate: "2026-06-11",
+        compatibilityFlags: ["nodejs_compat"],
+        durableObjects: {
+          SweepAgent: { className: "SweepAgent", useSQLite: true }
+        }
+      }
+    })
+  ],
+  test: { include: ["tests/integration/**/*.test.ts"] }
+});

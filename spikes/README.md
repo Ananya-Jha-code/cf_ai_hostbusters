@@ -244,13 +244,15 @@ Not covered: `SweepAgent` has no `@callable` methods yet, so the Babel decorator
 
 **Answer:** Yes to all five, using **`@cloudflare/vitest-plugin`**, not `@cloudflare/vitest-pool-workers`. The pool package (0.23.0) requires `vitest ^4.1.0`, and the repo has Vitest 5.1.2. The Cloudflare docs now point to the plugin, which accepts `vitest ^4.1.0 || ^5.0.0`. No Vitest downgrade is needed.
 
-**How it was run:** [`spikes/pool/`](pool/) has its own `package.json` (`@cloudflare/vitest-plugin` 1.10.2, `vitest` 5.1.2), so the root `package.json` is unchanged. It resolves `agents`, `@cloudflare/ai-chat` and `zod` from the root `node_modules`. [`src/worker.ts`](pool/src/worker.ts) has a `SpikeAgent` that extends `AIChatAgent` with one `@callable` method, and a `SpikeWorkflow` that extends `AgentWorkflow`. Its `collect` step `fetch`es DoH and its `record` step calls back into the agent. [`vitest.config.ts`](pool/vitest.config.ts) uses `agents/vite` plus `cloudflareTest({ main, miniflare })` with the bindings declared explicitly. It does not use the `wrangler` option, because that option also loads `.dev.vars`, and it declares no `AI` binding.
+**How it was run:** [`spikes/pool/`](pool/) has its own `package.json` (`@cloudflare/vitest-plugin` 1.9.2, `vitest` 5.1.2), kept separate from the root `package.json`. It resolves `agents`, `@cloudflare/ai-chat` and `zod` from the root `node_modules`. [`src/worker.ts`](pool/src/worker.ts) has a `SpikeAgent` that extends `AIChatAgent` with one `@callable` method, and a `SpikeWorkflow` that extends `AgentWorkflow`. Its `collect` step `fetch`es DoH and its `record` step calls back into the agent. [`vitest.config.ts`](pool/vitest.config.ts) uses `agents/vite` plus `cloudflareTest({ main, miniflare })` with the bindings declared explicitly. It does not use the `wrangler` option, because that option also loads `.dev.vars`, and it declares no `AI` binding.
 
 ```sh
 cd spikes/pool && npm install && npx vitest run
 ```
 
-**Run:** 2026-12-03, Windows 11, Node 24.15.0, `@cloudflare/vitest-plugin` 1.10.2, `miniflare` 5.20261129.0-beta, `workerd` 1.20261129.1, `vitest` 5.1.2, `agents` 0.34.1. 12 of 12 tests pass in about 5.5 s (16 s cold).
+**Run:** 2026-12-03, Windows 11, Node 24.15.0, `@cloudflare/vitest-plugin` 1.9.2, `miniflare` 5.20261123.1-beta, `workerd` 1.20261123.1, `vitest` 5.1.2, `agents` 0.34.1. 12 of 12 tests pass in 5 to 10 s.
+
+**Why 1.9.2.** The spike first ran on 1.10.2 (also 12 of 12). At the root, 1.10.2 pulled a second `miniflare` (5.20261129.0-beta) and `workerd` (1.20261129.1). 1.9.2 uses the same `miniflare` 5.20261123.1-beta as `wrangler` 4.168.0 and `@cloudflare/vite-plugin` 1.70.2, so there is one copy of each. Upgrading `wrangler` instead would not help: `@cloudflare/vite-plugin` 1.70.2, the latest, pins `wrangler` 4.168.0. When the plugin is upgraded, check `npm ls wrangler workerd miniflare` for a single copy of each.
 
 ### Results
 
