@@ -313,7 +313,7 @@ The CNAME chain comes from the `A` and `AAAA` answers. Spike A showed that an `A
 
 6. Otherwise, meaning no visible CNAME, at least one address in Cloudflare's ranges and none in `apex_ips`: `cannot_tell`. This includes a mix of Cloudflare and other addresses. Partial routing is not evidence of `no`.
 
-Addresses are parsed strictly: IPv4 octets with a leading zero are refused (they are ambiguous), and an IPv4-mapped IPv6 address (`::ffff:a.b.c.d`) is treated as the IPv4 address. An address that does not parse counts as outside both lists. `apex_ips` entries may be single addresses or CIDR ranges.
+Addresses are parsed strictly: IPv4 octets with a leading zero are refused (they are ambiguous), and an IPv4-mapped IPv6 address (`::ffff:a.b.c.d`) is treated as the IPv4 address. An address that does not parse counts as outside both lists. Likewise, a CNAME target that `normalizeName` refuses (for example one containing an invisible character) counts as elsewhere: it never matches `saas_target`. `apex_ips` entries may be single addresses or CIDR ranges.
 
 `not_routing_since` is set the first time the answer is `no` and cleared when it is `yes`. The seven-day threshold in section 6 is measured from it, and mirrors Cloudflare's own seven-day `Moved` window [1][3].
 
@@ -564,6 +564,7 @@ Milestone 6 re-runs a few hostname normalization cases in the Workers runtime (p
 - Scale beyond a few hundred hostnames per visitor. Section 21 notes what would change.
 - DNSSEC validation, multi-resolver consensus, accounts, billing and team roles. A new browser is a new visitor.
 - MCP. The agent neither connects to MCP servers nor exposes one. Its only tools are the ones in section 15.
+- Internationalized hostnames whose labels need a zero-width joiner or non-joiner (ZWJ, ZWNJ), as some Persian and Indic names do. Normalization refuses every zero-width character (section 12), so these names cannot be imported. This is a known limitation, accepted to keep invisible characters out entirely.
 
 ## 21. Notes on scale
 
