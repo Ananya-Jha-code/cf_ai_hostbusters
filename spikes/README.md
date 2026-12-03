@@ -2,6 +2,73 @@
 
 Small experiments that answer the open questions in `docs/DESIGN.md` section 18. Each entry records what was run, what happened, and what changed in the design as a result.
 
+## Spike A (DoH JSON format)
+
+**Question (DESIGN §18):** How does DoH JSON format CNAME, A and NS answers and status codes today?
+
+**Answer:** The JSON format covers every case we need, so we don't need the wireformat fallback for now. Details and parser rules are below.
+
+**How it was run:** A standalone Worker, [`spikes/doh/worker.ts`](doh/worker.ts), separate from the app and never deployed. `GET /spike/doh?name=<host>&type=<rrtype>` sends `GET https://cloudflare-dns.com/dns-query?name=…&type=…` with `accept: application/dns-json` and returns the body unchanged. Its own response headers carry the upstream HTTP status (`x-upstream-status`) and the elapsed time (`x-elapsed-ms`). `type` must be `A`, `AAAA`, `CNAME`, `NS` or `SOA`. `name` is checked for length and allowed characters. Requests time out after 3 s and responses are capped at 64 KB (DESIGN §12).
+
+```sh
+npx wrangler dev -c spikes/doh/wrangler.jsonc --port 8799
+curl "http://127.0.0.1:8799/spike/doh?name=www.microsoft.com&type=A"
+```
+
+**Runs locally.** `wrangler dev` runs the Worker on the developer's machine, so these lookups came from that machine's network, not from Cloudflare's edge. That is fine for checking the response format. The timings are not a measure of production latency, and resolver caching and anycast routing will differ when deployed.
+
+**Run:** 2026-12-02, `wrangler` 4.168.0. Each raw response is saved as [`tests/fixtures/doh/*.json`](../tests/fixtures/doh/), byte-for-byte as received. `tests/fixtures/` is in `.prettierignore` so the formatter leaves the files alone.
+
+### Results
+
+The upstream HTTP status was `200` for every query, including NXDOMAIN and SERVFAIL.
+
+| #   | Query                                    | Fixture                        | `Status`   | Result                                                                                                                 |
+| --- | ---------------------------------------- | ------------------------------ | ---------- | ---------------------------------------------------------------------------------------------------------------------- |
+| 1   | `www.microsoft.com` A                    | `www.microsoft.com.A.json`     | 0 NOERROR  | The full chain in one `Answer`, in order: CNAME → `…edgekey.net.`, CNAME → `…akamaiedge.net.`, then A `23.45.137.206`  |
+| 2   | `www.microsoft.com` CNAME                | `www.microsoft.com.CNAME.json` | 0 NOERROR  | **Only the first hop**: one CNAME to `www.microsoft.com-c-3.edgekey.net.`                                              |
+| 3   | `github.com` A                           | `github.com.A.json`            | 0 NOERROR  | One A record, no CNAME                                                                                                 |
+| 4   | `github.com` AAAA                        | `github.com.AAAA.json`         | 0 NOERROR  | No data: the `Answer` key is **missing**, not an empty list. `Authority` holds the zone's SOA (type 6)                 |
+| 5   | `hostbusters-spike-nx-7q2x9.com` A       | `nxdomain.A.json`              | 3 NXDOMAIN | No `Answer`. `Authority` holds the SOA of `com`                                                                        |
+| 6   | `wikipedia.org` NS                       | `wikipedia.org.NS.json`        | 0 NOERROR  | Three NS records (type 2): `ns0`, `ns1` and `ns2.wikimedia.org.`                                                       |
+| 7   | `cloudflare.com` A                       | `cloudflare.com.A.json`        | 0 NOERROR  | Two A records in `104.16.0.0/13`, no CNAME. `AD: true`                                                                 |
+| 8   | `cloudflare.com` AAAA                    | `cloudflare.com.AAAA.json`     | 0 NOERROR  | Two AAAA records in `2606:4700::/32`. `AD: true`                                                                       |
+| 9   | `dnssec-failed.org` A                    | `dnssec-failed.org.A.json`     | 2 SERVFAIL | No `Answer` and no `Authority`. A `Comment` array holds the extended DNS error (see below)                             |
+| 10  | `github.com` TXT (rejected by the spike) | none                           | n/a        | The spike Worker returned `400` `{"error":"type must be one of A, AAAA, CNAME, NS, SOA"}` and made no upstream request |
+
+Row 9's full response:
+
+```json
+{
+  "Status": 2,
+  "TC": false,
+  "RD": true,
+  "RA": true,
+  "AD": false,
+  "CD": false,
+  "Question": [{ "name": "dnssec-failed.org", "type": 1 }],
+  "Comment": [
+    "EDE(9): DNSKEY Missing no SEP matching the DS found for dnssec-failed.org."
+  ]
+}
+```
+
+### Format observations
+
+- **Top-level keys:** `Status`, `TC`, `RD`, `RA`, `AD`, `CD`, `Question`, then `Answer`, `Authority` and `Comment` only when they have content.
+- **`Status`:** the numeric DNS response code (0 NOERROR, 2 SERVFAIL, 3 NXDOMAIN).
+- **Record `type`:** numeric (1 A, 2 NS, 5 CNAME, 6 SOA, 28 AAAA). The `Question` echoes the type that was asked.
+- **Trailing dots:** owner `name` fields have none (`www.microsoft.com`). Hostnames in `data` have one (`www.microsoft.com-c-3.edgekey.net.`). IP addresses in `data` have none.
+- **CNAME chains:** an A query returns the whole chain, with each record's `name` equal to the previous record's `data` minus the trailing dot. A CNAME query returns only the first hop.
+- **TTLs:** differ between queries for the same record (3579 vs 3600 for the first CNAME), because they are what is left in the resolver's cache.
+- **Timing:** the first query took 239 ms, likely a cold connection. The rest took 21 to 43 ms. These are local numbers and not representative.
+
+### Untested
+
+- Whether an A query for a CNAME chain ending in NXDOMAIN or NODATA still returns the CNAME records in `Answer`. Standard resolvers do, but we didn't run that case.
+- Responses with `TC: true`, case differences in `name`, and IDN (punycode) names.
+- Behavior from Cloudflare's edge (a deployed Worker) rather than locally.
+
 ## Spike B (informal chat test)
 
 **Question (DESIGN §18):** Does Llama 3.3 complete a tool-call round trip through the chosen provider version cleanly?
@@ -79,3 +146,94 @@ The model re-ran the previous turn's tool call from history. No call in this tur
 
 - A scripted, repeatable run with saved transcripts. The starter's demo tools are left unchanged for now.
 - Re-test rows 2 and 3 once the HostBusters tools and `system.v1.ts` exist.
+
+## Spike C (AgentWorkflow callback, instance ids, schedule after restart)
+
+**Question (DESIGN §18):** Can a short `AgentWorkflow` call back into the agent by RPC, does `schedule()` fire after a restart, and can the instance id be chosen? Also (DESIGN §9): does the Vite build keep `SweepAgent`'s class name?
+
+**Answer:** Yes to all four, locally. The callback reaches the agent addressed by name. A caller-chosen id works, and any duplicate start throws `instance.already_exists`, whether the instance is running or complete and whichever agent starts it, with no tracking row left behind. A scheduled callback fires after a hard kill and restart, including one that came due while the server was down. The Vite build keeps `SweepAgent` as the class name. Two findings beyond the questions: the tracking row's status never leaves `queued` unless the workflow calls `step.reportComplete()`, and the duplicate-start error is a plain `Error` that can only be recognised by its message.
+
+**How it was run:** A standalone Worker, [`spikes/workflow/worker.ts`](workflow/worker.ts), with its own [`wrangler.jsonc`](workflow/wrangler.jsonc): one SQLite Durable Object `SpikeAgent` (a plain `Agent`, no decorators) and one Workflow binding `SPIKE_WORKFLOW` → `SpikeWorkflow`, with no AI binding. It was never deployed. `SpikeWorkflow` runs `step.sleep("wait", "10 seconds")`, then `step.do("callback", …)`, which calls `this.agent.markDone(workflowId)`. `markDone` writes a `done` row with `this.name` to the agent's own `spike_log` table. Routes are `/agent/:name/{start[?id=],schedule?s=,status?id=,dump}`, and every one resolves the agent with `getAgentByName`. `start` catches anything `runWorkflow` throws inside the agent and returns its constructor, `name` and `message`. `dump` returns `spike_log`, `cf_agents_workflows` and `getSchedules()`.
+
+```sh
+npx wrangler dev -c spikes/workflow/wrangler.jsonc --port 8798 --persist-to .wrangler/spike-c
+curl "http://127.0.0.1:8798/agent/alice/start?id=dup-1"
+```
+
+**Runs locally.** Everything here ran in Miniflare's local Workflows and Durable Objects on the developer's machine. The duplicate-id and restart results show how the local implementation behaves. They do not prove production behaviour: in particular, how long Workflows retains a completed instance id, and how production alarms behave across a deploy or eviction, were not tested.
+
+**Run:** 2026-12-02 (times below are UTC), `wrangler` 4.168.0, `miniflare` 5.20261123.1-beta, `agents` 0.34.1, `vite` 8.4.1, `rolldown` 1.3.4, `@cloudflare/vite-plugin` 1.70.2. `npm run check` passes with the spike included (tsc covers `spikes/`).
+
+### 1. Callback over `this.agent` RPC
+
+| Time     | Action                    | Result                                                                                 |
+| -------- | ------------------------- | -------------------------------------------------------------------------------------- |
+| 10:14:30 | `alice/start` (no id)     | `{"ok":true,"workflowId":"wf_ncnfGUkuxt_Su4jMjmeAb"}`                                  |
+| 10:14:40 | (the workflow's callback) | alice `spike_log`: `{"at":"2026-12-02T10:14:40.922Z","what":"done","agent":"alice",…}` |
+| 10:14:46 | `bob/dump`                | `{"agent":"bob","spike_log":[],"workflows":[],"schedules":[]}`                         |
+| later    | `status?id=wf_ncnf…`      | `{"status":"complete",…,"output":{"agent":"alice"}}`                                   |
+
+The callback arrived 10.9 s after the start (10 s sleep), on the agent named `alice` (`this.name` inside `markDone`), and not on `bob`.
+
+**Finding: the tracking row stays `queued`.** After the instance was `complete`, alice's `cf_agents_workflows` row still had `"status":"queued"`. Reading `agents` 0.34.1 explains it. The row only moves to `complete` in `onWorkflowCallback` on a `complete` callback, which the workflow sends only when it calls `step.reportComplete(result)`. Returning from `run()` sends nothing. Errors are reported automatically (`_runWithErrorReporting`). Progress callbacks move the row to `running`. The `reportComplete` path was read in the code, not exercised in this spike.
+
+### 2. Caller-chosen id and duplicate starts
+
+All three failing calls returned this, verbatim (caught inside the agent, around `runWorkflow`):
+
+```json
+{
+  "ctor": "Error",
+  "name": "Error",
+  "message": "WorkflowError: (instance.already_exists) Workflow instance with id \"dup-1\" already exists"
+}
+```
+
+| Time     | Action                                       | Result                             |
+| -------- | -------------------------------------------- | ---------------------------------- |
+| 10:15:03 | `alice/start?id=dup-1`                       | `{"ok":true,"workflowId":"dup-1"}` |
+| 10:15:06 | `alice/start?id=dup-1` (instance `running`)  | The error above                    |
+| 10:15:06 | `bob/start?id=dup-1` (alice's run `running`) | The error above                    |
+| 10:15:14 | (callback)                                   | alice `spike_log`: `done`, `dup-1` |
+| 10:15:21 | `alice/start?id=dup-1` (instance `complete`) | The error above                    |
+| 10:15:21 | `bob/start?id=dup-1` (instance `complete`)   | The error above                    |
+
+Rows left behind: none. After all five calls alice had exactly one `dup-1` row (from the successful start; still `queued`, see above) and bob had no rows. This matches the SDK code: `runWorkflow` awaits `workflow.create({ id })` before it inserts into `cf_agents_workflows`, so a rejected create writes nothing. The SDK's own `Workflow with ID "…" is already being tracked` error (row `UNIQUE` conflict) was never reached.
+
+What is thrown is a plain `Error` (`constructor.name` and `name` both `Error`). The code `instance.already_exists` appears only inside `message`. There is no typed error class to `instanceof` against.
+
+Instance ids are global per Workflow binding, not per agent: bob could not reuse alice's id while the instance was running or after it completed. Retention of completed ids in production (and so whether an id can ever be reused) was not tested.
+
+### 3. `schedule()` across a restart
+
+The server was stopped with `taskkill /T /F` on the `wrangler dev` process tree (a hard kill, not a graceful shutdown), then restarted with the same `--persist-to` directory. No request was sent to the agent between the restart and the check, so a request can't be what woke it.
+
+| Run | Scheduled at               | Due      | Server down       | Restart ready | Fired at         |
+| --- | -------------------------- | -------- | ----------------- | ------------- | ---------------- |
+| A   | 10:15:28 (`carol`, `s=60`) | 10:16:28 | 10:15:48–10:16:02 | 10:16:02      | **10:16:28.041** |
+| B   | 10:17:01 (`dave`, `s=30`)  | 10:17:31 | 10:17:05–10:17:58 | 10:17:58      | **10:17:57.543** |
+
+- **A (restart before the due time):** fired on time, and `getSchedules()` was empty afterwards.
+- **B (due time passed while down):** fired 26 s late, during startup (before wrangler printed Ready), exactly once. It was not dropped.
+
+A first attempt to stop the server with the harness's background-task stop killed only the shell. On Windows the `wrangler`/`workerd` children kept running and kept serving. The restart test only counts once the port is confirmed closed.
+
+### 4. `SweepAgent` class name in the Vite build
+
+`npx vite build` in the main app (unchanged) wrote the worker bundle to `dist/cf_ai_hostbusters/index.js`: 78,534 lines, **not minified** with the current config. The class is emitted as:
+
+```js
+// src/server.ts
+var SweepAgent = class extends AIChatAgent {
+```
+
+and exported as `export { SweepAgent, worker_entry_default as default }`. An anonymous class expression bound by `var` gets its `name` from the binding, so `constructor.name` is `"SweepAgent"`. Checked in Node: `var SweepAgent = class extends Object {}; new SweepAgent().constructor.name` → `SweepAgent`. Nothing in the bundle redefines `name` on it. The `agents/vite` plugin does not set `keepNames`. Names survive only because the worker build is not minified.
+
+Not covered: `SweepAgent` has no `@callable` methods yet, so the Babel decorator transform (`agents/vite`) was not applied to it. That transform rewrites decorated classes, so check again once `@callable` is added (M1).
+
+### Untested
+
+- Production behaviour of everything above (see the "Runs locally" note), especially completed-id retention and alarms across deploys.
+- A workflow mid-`step.sleep` across a `wrangler dev` restart.
+- `step.reportComplete()` actually moving the tracking row to `complete`.
+- The class name after `@callable` decorators are added, or if minification is ever turned on.

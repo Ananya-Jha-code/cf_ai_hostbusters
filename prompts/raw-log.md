@@ -8,7 +8,6 @@ hello
 <ide_opened_file>The user opened the file c:\Projects\Personal\cf\cf_ai_hostbusters\prompts\raw-log.md in the IDE. This may or may not be related to the current task.</ide_opened_file>
 
 
-<pasted_content id="4f35">
 Read .claude/CLAUDE.md and docs/DESIGN.md for context. We're finishing
 Milestone 0 setup. Fixes:
 1. sanity-check.yml: pin actions/setup-node@v7 with node-version: 22.
@@ -18,7 +17,6 @@ Milestone 0 setup. Fixes:
    versions (dev tools only). Then re-run the build, dry-run deploy,
    npm run check and npm audit, and confirm `npm run dev` still starts.
 No other version changes. No commits yet.
-</pasted_content id="4f35">
 
 ### 2026-12-02T08:17:17.371Z (session 53d61135)
 
@@ -31,18 +29,15 @@ Dont fix demo tools yet, instead
 1. create spikes/README.md with a "Spike B (informal chat test)" section recording these results, with the exact inputs and errors above
 2. Update DESIGN.md section 15, tool inputs use z.coerce for numbers and string-first schemas, the no-tool examples are now required, not optional, citing this finding. Section 19 add 
 
-<pasted_content id="4f35">
 "introduce yourself"
    and "what can you do?" as no-tool eval scenarios, with the metric
    "tool calls on no-tool prompts".
 Then answer your earlier questions: yes, update allowScripts; yes, run
 plain npm audit fix (no --force), then re-run check, build and dry-run.
 No commits yet.
-</pasted_content id="4f35">
 
 ### 2026-12-02T08:30:09.653Z (session 53d61135)
 
-<pasted_content id="4f35">
 Yes to all three allowScripts updates. Keep the no-boolean rule.
 
 Here are the exact spike B details from the browser, swap them into
@@ -73,7 +68,6 @@ calls on unrelated prompts, so pruning old tool calls from history matters
 (DESIGN section 15 already prunes; note this as a reason). The browser
 screenshot will be saved as docs/images/spike-b-chat.png.
 No commits yet.
-</pasted_content id="4f35">
 
 ### 2026-12-02T08:40:49.825Z (session 53d61135)
 
@@ -85,7 +79,6 @@ run git push
 
 ### 2026-12-02T08:47:08.745Z (session 53d61135)
 
-<pasted_content id="4f35">
 Yes. Create branch m0-setup and make three commits, showing me the staged
 file list before each:
 1. "chore: Claude Code setup, prompt logging, line endings": .claude/
@@ -99,4 +92,113 @@ Before committing, confirm .gitignore covers .dev.vars, .wrangler/, dist/
 and node_modules/, and grep the staged files for "token", "secret" and my
 account id. Then push the branch to origin and give me the link to open
 a pull request.
-</pasted_content id="4f35">
+
+### 2026-12-02T09:12:02.950Z (session 53d61135)
+
+Read .claude/CLAUDE.md and docs/DESIGN.md sections 12 and 18. First, add
+.claude/settings.local.json to .gitignore.
+
+Then spike A: add a temporary route GET /spike/doh?name=<host>&type=<rrtype>
+that queries https://cloudflare-dns.com/dns-query with
+accept: application/dns-json and returns the raw JSON. Keep it under
+spikes/ and out of the main code paths. Plan first. Then tell me which
+5 hostnames to test that cover: a CNAME chain, an A-only name, NXDOMAIN,
+an NS lookup, and a name on Cloudflare.
+
+### 2026-12-02T09:13:44.764Z (session 53d61135)
+
+Approved: standalone spike Worker, and save raw responses as
+tests/fixtures/doh/*.json. Add three cases:
+1. www.microsoft.com with type CNAME (DESIGN §12 queries CNAME per hop;
+   record whether only the first hop comes back).
+2. dnssec-failed.org type A, expected SERVFAIL (Status 2); record what
+   the response looks like.
+3. One rejected input (type=TXT) to show the allowlist works.
+Note in spikes/README.md that the spike runs locally, so lookups originate
+from my machine, not Cloudflare's edge; fine for format, not for latency.
+After recording, list any DESIGN.md §12 changes the results imply, but
+ask before editing it.
+
+### 2026-12-02T09:20:24.834Z (session 53d61135)
+
+Make all five §12 edits. For SERVFAIL: no retry within a check; record
+as dns_error, cache at most 10 s, and rely on the dns_error cadence in §14
+(1 m, 5 m, 15 m). Only network errors and HTTP 5xx get the one immediate
+retry. Don't extend spike A; instead add to §19 that Milestone 2 includes a
+hand-written fixture for a CNAME chain ending in NXDOMAIN, labelled as
+synthetic. Update §18 to mark spike A done. Then run npm run check, show
+me git status, and commit on branch m0-spikes:
+"spike A: DoH JSON format confirmed; fixtures; DESIGN §12 updated".
+Don't push yet.
+
+### 2026-12-02T10:08:24.721Z (session fe015f5f)
+
+Read .claude/CLAUDE.md and docs/DESIGN.md sections 9, 14 and 18. Spike C,
+on branch m0-spikes.
+
+Build it like spike A: a standalone Worker under spikes/workflow/ with its
+own wrangler.jsonc (a minimal Agent subclass as a SQLite Durable Object,
+one Workflow binding, no AI binding), run locally with wrangler dev so no
+login is needed. The main app stays untouched.
+
+Answer these, recording exact outputs:
+1. A minimal AgentWorkflow from agents/workflows sleeps 10 s, then calls an
+   agent method over this.agent RPC that writes "done" to the agent's
+   SQLite. Does the callback arrive, and on the agent addressed by name?
+2. runWorkflow with a caller-chosen id: start the same id twice while it's
+   running, and again after it has completed. Record exactly what is thrown
+   each time, and whether a cf_agents_workflows row is left behind.
+3. schedule() a callback 60 s out, stop wrangler dev, restart it, and
+   check whether the callback still fires. You can do the restart
+   yourself.
+4. Against the main app: run vite build and confirm SweepAgent's
+   constructor.name is preserved in the output.
+Plan first. Afterwards: record results in spikes/README.md, list the
+DESIGN.md changes they imply (ask before editing), and don't commit yet.
+
+### 2026-12-02T10:18:40.085Z (session fe015f5f)
+
+<task-notification>
+<task-id>bsh7tzpxi</task-id>
+<tool-use-id>toolu_012rmXwtEqw7hJjXMeZDfPAP</tool-use-id>
+<output-file>C:\Users\anany\AppData\Local\Temp\claude\91736eeec8cd7d0f\fe015f5f-35f8-41f6-be88-e9c89e0b03d5\tasks\bsh7tzpxi.output</output-file>
+<status>failed</status>
+<summary>Background command "Restart spike worker after due time passed" failed with exit code 1</summary>
+</task-notification>
+
+### 2026-12-03T03:33:32.904Z (session fe015f5f)
+
+Make edits 1, 2, 3, 5 and 6. For 4: don't rely on
+cf_agents_workflows.status; our check rows are the record of truth
+(say so in §14). Don't call step.reportComplete() for now.
+
+Add to §14: duplicate-start detection lives in one helper,
+isAlreadyExistsError(e), matching "instance.already_exists", with a unit
+test in Milestone 1 using the exact message recorded in spike C, so a
+change in the SDK's wording fails a test instead of silently breaking.
+
+Then run npm run check and commit on m0-spikes:
+"spike C: workflow callback, duplicate ids, schedule after restart,
+class names; DESIGN §9/§14/§18 updated". Don't push yet.
+
+### 2026-12-03T03:37:21.473Z (session fe015f5f)
+
+Yes, add the isAlreadyExistsError test to the §19 unit-test table and the
+Milestone 1 row. If the formatter re-pads the whole table, that's fine.
+Amend it into be99f80 (not pushed yet), then run npm run check.
+
+### 2026-12-03T03:39:58.422Z (session fe015f5f)
+
+Yes, amend the message to say "DESIGN §9/§14/§18/§19 updated".
+Then create PROMPTS.md: 
+
+Create PROMPTS.md from prompts/raw-log.md. Intro line: Claude (claude.ai)
+for research and design, Claude Code in VS Code (Opus 5.5) for
+implementation. Sections: "Phase 0: Research and design" (leave a
+placeholder, I'll fill it), then "Milestone 0" with my prompts in order,
+verbatim. Note the gap at the start: the first session's prompts weren't
+logged because VS Code was opened on the parent folder; I'll paste
+those. After key prompts, draft one-line italic notes on what happened
+(wrong template, audit triage, AI SDK 7 conflict, duplicated-token bug
+and createAI, the formatter changing DESIGN.md meaning, spike findings).
+
