@@ -130,6 +130,8 @@ Two independent facts are established for each hostname.
 | unknown         | no, for less than 7 days | `watching`  | Too early to say                                     | Re-check                           |
 | unknown         | yes or cannot_tell       | `healthy`   | No evidence of a problem                             | None                               |
 
+If the customer status is `unknown`, routing is `no` and `not_routing_since` is missing, the class is `watching`: inconsistent data never yields a releasable class.
+
 `captive` is the case behind the forum posts: the provider's records say the customer is gone, and the registration keeps pulling in the domain's traffic.
 
 ## 7. Hostname state machine
@@ -328,7 +330,7 @@ Rules are pure functions from settings, inputs and evidence to findings:
 | `CUSTOMER_CHURNED`        | The provider's record says the customer left                                                             |
 | `DNS_UNRESOLVABLE`        | Three consecutive checks ended in a DNS error                                                            |
 
-Findings are evidence. They carry no severity. The class comes only from `classify(customer_status, routes_to_us, not_routing_since)`, the table in section 6.
+Findings are evidence. They carry no severity. The class comes only from `classify(customer_status, routes_to_us, not_routing_since, now)`, the table in section 6. `now` and `not_routing_since` are epoch milliseconds; conversion from the stored format happens at the edge. Stored `customer_status` and `routes_to_us` values are parsed with a Zod enum at that edge (Milestone 2); `classify` also throws on an unexpected customer status or `routes_to_us` value rather than return a class for it.
 
 A DNS failure never produces a class. The check is recorded as `dns_error`, the previous state is kept, and the check is retried.
 
@@ -367,6 +369,8 @@ Duplicate-start detection lives in one helper, `isAlreadyExistsError(e)`, which 
 | `collect`  | Evidence from section 12                                                  | Read only; step result is cached by name                     |
 | `evaluate` | Pure rules and `classify`                                                 | Deterministic                                                |
 | `record`   | `recordCheck(id, generation, evidence, findings, class)`                  | `UNIQUE (hostname_id, generation)` plus the generation guard |
+
+`recordCheck` sets `not_routing_since` when routing is `no` and the field is missing, so a row left inconsistent (which `classify` treats as `watching`) is repaired by the next check.
 
 ### ReleaseWorkflow
 
