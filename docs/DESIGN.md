@@ -85,7 +85,7 @@ Worker router: signed cookie, Origin check, body size cap, server-derived agent 
    |
    v
 SweepAgent        Durable Object, one per visitor (extends AIChatAgent)
-   |   SQLite: settings, hostnames, checks, events, sweeps, dns_cache (+ chat history)
+   |   SQLite: settings, hostnames, checks, events, sweeps (+ chat history)
    |   schedule(): daily sweep, grace timers, reconcile
    |   streamText() with tools  -------------------------> Workers AI (Llama 3.3 70B)
    |
@@ -207,7 +207,7 @@ interface Inventory {
 - Its name is derived on the server from the signed visitor cookie (HMAC, secret in env). The router ignores any agent name the client sends and returns 403 on a mismatch.
 - It is always addressed by name, never by a raw Durable Object id. Workflow callbacks find the originating agent again with `getAgentByName(...)`, and since agents 0.25 a raw id from `newUniqueId()` or `idFromString()` fails its first RPC.
 - Class names must survive bundling. The SDK routes workflow callbacks by `constructor.name`. Spike C found that the Vite build (vite 8.4.1, rolldown 1.3.4) emits `var SweepAgent = class extends AIChatAgent`, so `constructor.name` is `"SweepAgent"`. That works because the worker bundle is not minified, not because of `keepNames`, which nothing sets (`agents/vite` included). Check again once `SweepAgent` has `@callable` methods, because the decorator transform rewrites the class. If minification is ever turned on, set `keepNames`.
-- It owns settings, hostname rows, checks, sweeps, events, DNS cache and chat history.
+- It owns settings, hostname rows, checks, sweeps, events and chat history.
 - RPC for workflows: `getInputs`, `recordCheck`, `recordDnsError`, `beginRelease`, `recordRelease`, `recordReleaseFailure`.
 - `@callable` for the browser: `approveRelease(id, etag)`, `cancelRelease(id, etag)`, `keep(id, etag, until)`.
 
@@ -236,8 +236,6 @@ sweeps(id PK, started_at, finished_at, requested_by, total, checked, by_class_js
 events(id INTEGER PK, hostname_id, generation, from_state, to_state, actor, reason, check_id, at)
   INDEX (hostname_id, id)                      -- timeline for one hostname; audit tests
 
-dns_cache(name, rrtype, answer_json, fetched_at, expires_at, PRIMARY KEY (name, rrtype))
-  INDEX (expires_at)                           -- evict expired answers
 ```
 
 **Compare-and-set writes** (section 7) are `UPDATE hostnames SET … WHERE id = ? AND generation = ? AND state = ? AND version = ? RETURNING id`, run inside `ctx.storage.transactionSync` with the event insert. One returned row is a hit; none is `stale`, and the event is not written. `cursor.rowsWritten` is not used for this: the Workers test spike (`spikes/README.md`, M2 step 0) found that it counts index writes too, so a one-row update on an indexed table reports 2. Inserts that must happen at most once (`checks` per generation) use `ON CONFLICT DO NOTHING RETURNING id` the same way.
@@ -285,7 +283,9 @@ Cloudflare's docs warn that the JSON format has no formal RFC, is not guaranteed
 - `Comment` is an optional array of strings, such as an extended DNS error (`EDE(9): DNSKEY Missing …`). It contains the queried name, so it is DNS text and is cleaned and capped like any other (below). It is kept as part of the evidence for a `dns_error`. At most 8 are kept; a `Comment` of the wrong shape is dropped rather than failing the answer.
 - The parser (`src/dns/doh-json.ts`) checks every field it uses and that `Question` matches the query. A body that fails is `malformed`, which the client treats as a DNS failure. Each record keeps two forms of its value: `data`, sanitized and capped, for storing and showing; and, for CNAME and NS only, `target`, the value normalized with `normalizeName`, or null if that refuses it. Rules compare `target` only. Sanitizing alone is not enough here: stripping a zero-width character could turn a refused name into one equal to `saas_target`.
 
-Client limits (initial values): 3 s timeout, 64 KB read cap, 12 lookups per check. Only a network error or an HTTP 5xx gets one immediate retry, with jitter. SERVFAIL (`Status` 2, which arrives as HTTP 200) is not retried within a check: the check is recorded as `dns_error` and retried on the DNS-error cadence in section 14 (1 m, 5 m, 15 m). Answers are cached for min(TTL, 60 s), SERVFAIL for at most 10 s, timeouts not at all. The final re-check before a release bypasses the cache.
+Client limits (initial values): 3 s timeout, covering the request and reading the body; 64 KB read cap, checked against `Content-Length` first and then while reading; 12 lookups per check. Only a network error, a timeout or an HTTP 5xx gets one retry, after a random 0 to 200 ms. The budget counts lookups, not attempts, so one check makes at most 24 requests, under the 50-subrequest limit. SERVFAIL (`Status` 2, which arrives as HTTP 200) is not retried within a check: the check is recorded as `dns_error` and retried on the DNS-error cadence in section 14 (1 m, 5 m, 15 m). Redirects are never followed: the client sends `redirect: "manual"` and refuses any 3xx. `"error"` would say this more directly, but workerd refuses it (`Invalid redirect value, must be one of "follow" or "manual"`), and a Workers integration test checks the client's fetch options in workerd.
+
+**No DNS cache.** Every lookup goes to the resolver. A cache would save little: one check queries distinct names (A and AAAA of H, NS of its domain, and rarely a few chain hops), so it never asks the same question twice, and a Workflow step's result is already stored by name, so a retried check does not repeat the lookups of a step that finished. A cache would also have to be bypassed for the check before a release (guarantee 4); with none, every check is fresh. Cloudflare's resolver does its own caching.
 
 For hostname `H`:
 
@@ -297,7 +297,9 @@ For hostname `H`:
 | 4   | Cloudflare's `status` for the hostname [3]  | `cloudflare` adapter only |
 | 5   | Routing probe (below)                       | `cloudflare` adapter only |
 
-The CNAME chain comes from the `A` and `AAAA` answers. Spike A showed that an `A` query returns the whole chain in order in one `Answer`, with each record's `name` equal to the previous record's `data`, while a `CNAME` query returns only the first hop. Querying `CNAME` per hop would spend up to 8 of the 12 lookups. Per-hop `CNAME` queries are the fallback only when the chain in `Answer` stops at a CNAME with no address and no SOA, and they count toward the lookup budget.
+The CNAME chain comes from the `A` and `AAAA` answers. Spike A showed that an `A` query returns the whole chain in order in one `Answer`, with each record's `name` equal to the previous record's `data`, while a `CNAME` query returns only the first hop. Querying `CNAME` per hop would spend up to 8 of the 12 lookups. Per-hop `CNAME` queries are the fallback only when the chain in `Answer` stops at a CNAME with no address and no SOA, and they count toward the lookup budget. The chain is the same for A and AAAA, so the fallback walks it once and then asks for the final name's addresses of whichever family stopped early.
+
+**Collecting the evidence** (`src/dns/evidence.ts`). The chain is followed by owner name from `H`; records for names that are not on the chain are ignored, and only the final name's addresses count. Hops seen only in the AAAA answer are added after the A answer's. An A query that returns NXDOMAIN with a CNAME still in `Answer` means `H` exists and points at a name that does not; it is a chain with no addresses, not "`H` does not exist". A CNAME target that `normalizeName` refuses ends the chain and is kept as sanitized text (`refusedTarget`) for showing only. Section 13 says a DNS failure never produces a class, so each of these makes the check a `dns_error`: a failed lookup; SERVFAIL or any error code other than NXDOMAIN; a truncated answer (`TC`); a chain over 8 hops or with a loop; A and AAAA disagreeing about whether `H` exists; running out of the lookup budget. That includes the NS lookup. NXDOMAIN for the registrable domain is not a failure; it gives no nameservers.
 
 **Routing probe.** In `cloudflare` mode the provider's origin serves a fixed path, `/.well-known/hostbusters-probe`, that returns a per-deployment token. HostBusters requests that path on `H`. If the token comes back, traffic for `H` reaches us. If something else comes back, it does not. The idea follows Cloudflare's own HTTP ownership check, which requests a token at a `.well-known` path on the hostname [7]. This is the only evidence that still works when a customer proxies through their own Cloudflare zone and hides the CNAME. **VERIFY** in spike D that a request made from a Worker is routed the same way as a visitor's.
 
@@ -407,7 +409,7 @@ Started by the agent when `release_after` passes. Params: `{ hostnameId, generat
 | Step          | Does                                                                                       | Safe to run twice because                                        |
 | ------------- | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------- |
 | `load`        | Exits unless the state is `approved` for this generation                                   | Read only                                                        |
-| `final-check` | Fresh evidence with the cache bypassed; `classify`                                         | Read only                                                        |
+| `final-check` | Fresh evidence (there is no DNS cache, section 12); `classify`                             | Read only                                                        |
 | `gate`        | If the class is no longer releasable, record the cancellation and exit                     | Compare-and-set; second run is a no-op                           |
 | `begin`       | `beginRelease`: compare-and-set `approved` to `releasing`                                  | Compare-and-set                                                  |
 | `release`     | `inventory.release(item, generation)`                                                      | A hostname already gone returns `already_gone`, which is success |

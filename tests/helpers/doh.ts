@@ -1,6 +1,7 @@
 // Fixture DoH responses -> DnsEvidence, for the routing tests. Parsing goes
 // through the real parser (src/dns/doh-json.ts). Building the evidence here
-// is a simplified stand-in until the evidence collector (M2 step 3).
+// is deliberately simple and synchronous; the real collector
+// (src/dns/evidence.ts) has its own tests in tests/evidence.test.ts.
 import { readFileSync } from "node:fs";
 import type { DnsEvidence } from "../../src/core/routes";
 import { normalizeName } from "../../src/core/hostname";

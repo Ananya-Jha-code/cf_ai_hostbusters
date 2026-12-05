@@ -15,7 +15,10 @@ export const MAX_APPROVAL_BATCH = 10;
 // §12: the DoH client. No answer cache in M2 (§12 says why).
 export const DOH_TIMEOUT_MS = 3 * SECOND;
 export const DOH_MAX_BODY_BYTES = 64 * 1024;
+/** Counts lookups, not attempts: at most 24 fetches, under the 50-subrequest limit. */
 export const DOH_LOOKUPS_PER_CHECK = 12;
+/** The one retry waits a random 0 to this many ms. */
+export const DOH_RETRY_JITTER_MS = 200;
 export const CNAME_MAX_HOPS = 8;
 /** DNS text (record data, comments) is capped at this many characters. */
 export const DNS_TEXT_MAX_CHARS = 255;

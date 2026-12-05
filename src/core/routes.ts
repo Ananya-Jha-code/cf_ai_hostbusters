@@ -16,6 +16,13 @@ export type DnsEvidence =
       cnameChain: string[];
       /** A and AAAA answers. */
       addresses: string[];
+      /**
+       * A CNAME target normalizeName refused, sanitized, where it ended the
+       * chain. For showing only: it is not in cnameChain, so it can never
+       * match saas_target, and with no address after it the answer is "no"
+       * (rule 5b or 5c).
+       */
+      refusedTarget?: string;
     };
 
 /** `failed` is no evidence (`PROBE_FAILED`, §13). */

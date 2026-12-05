@@ -140,20 +140,52 @@ function isIpLiteral(text: string): boolean {
   return parseIp(text) !== null || parseIp(withoutDot) !== null;
 }
 
-let rules: Set<string> | null = null;
+let cachedRules: Set<string> | null = null;
+
+function loadRules(): Set<string> {
+  cachedRules ??= new Set(ICANN_RULES.split("\n").filter((r) => r !== ""));
+  return cachedRules;
+}
 
 /**
  * Whether an ASCII, lowercase name is itself a public suffix under the
  * ICANN section of the Public Suffix List (plain, `*.` and `!` rules).
  */
 export function isPublicSuffix(asciiName: string): boolean {
-  rules ??= new Set(ICANN_RULES.split("\n").filter((r) => r !== ""));
+  const rules = loadRules();
   if (rules.has(`!${asciiName}`)) return false;
   if (rules.has(asciiName)) return true;
   const dot = asciiName.indexOf(".");
   if (dot !== -1 && rules.has(`*.${asciiName.slice(dot + 1)}`)) return true;
   // The PSL's implicit "*" rule: every single label is a suffix.
   return dot === -1;
+}
+
+/**
+ * The registrable domain of a normalized name: its public suffix (ICANN
+ * section) plus one label. Null when the name is itself a public suffix.
+ * Used for the NS lookup (§12, evidence 3). Follows the PSL algorithm: an
+ * exception rule wins over everything, and its own name is the registrable
+ * domain (for `!city.kawasaki.jp`, the suffix is `kawasaki.jp`); otherwise
+ * the longest plain or wildcard match is the suffix.
+ */
+export function registrableDomain(asciiName: string): string | null {
+  const rules = loadRules();
+  const labels = asciiName.split(".");
+  const suffix = (i: number) => labels.slice(i).join(".");
+
+  for (let i = 0; i < labels.length; i++) {
+    if (rules.has(`!${suffix(i)}`)) return suffix(i);
+  }
+  // Longest first. The last label always matches (the implicit "*" rule).
+  for (let i = 0; i < labels.length; i++) {
+    const s = suffix(i);
+    const last = i === labels.length - 1;
+    if (last || rules.has(s) || rules.has(`*.${suffix(i + 1)}`)) {
+      return i === 0 ? null : suffix(i - 1);
+    }
+  }
+  return null; // unreachable
 }
 
 function refuse<R>(reason: R): { ok: false; reason: R } {
