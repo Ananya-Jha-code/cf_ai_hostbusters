@@ -48,10 +48,14 @@ const INVISIBLE_RANGES: readonly (readonly [number, number])[] = [
   [0xfeff, 0xfeff] // byte order mark
 ];
 
+/** Shared with sanitizeDnsText, which strips what normalization refuses. */
+export function isInvisibleCodePoint(cp: number): boolean {
+  return INVISIBLE_RANGES.some(([lo, hi]) => cp >= lo && cp <= hi);
+}
+
 function hasInvisible(text: string): boolean {
   for (const ch of text) {
-    const cp = ch.codePointAt(0) ?? 0;
-    if (INVISIBLE_RANGES.some(([lo, hi]) => cp >= lo && cp <= hi)) return true;
+    if (isInvisibleCodePoint(ch.codePointAt(0) ?? 0)) return true;
   }
   return false;
 }

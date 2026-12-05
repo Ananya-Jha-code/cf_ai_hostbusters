@@ -52,9 +52,10 @@ describe("fixture helper", () => {
   it("reads the whole CNAME chain from an A answer", () => {
     expect(microsoft()).toEqual({
       kind: "resolved",
+      // Normalized by the parser: no trailing dot.
       cnameChain: [
-        "www.microsoft.com-c-3.edgekey.net.",
-        "e13678.dscb.akamaiedge.net."
+        "www.microsoft.com-c-3.edgekey.net",
+        "e13678.dscb.akamaiedge.net"
       ],
       addresses: ["23.45.137.206"]
     });

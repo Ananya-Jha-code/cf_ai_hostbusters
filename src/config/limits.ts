@@ -19,6 +19,8 @@ export const DOH_LOOKUPS_PER_CHECK = 12;
 export const CNAME_MAX_HOPS = 8;
 /** DNS text (record data, comments) is capped at this many characters. */
 export const DNS_TEXT_MAX_CHARS = 255;
+/** `Comment` strings kept from one response, so stored evidence stays small. */
+export const DOH_MAX_COMMENTS = 8;
 
 // §12: settings validation for apex_ips.
 export const MAX_APEX_IPS = 16;

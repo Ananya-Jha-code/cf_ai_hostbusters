@@ -65,7 +65,7 @@ Row 9's full response:
 
 ### Untested
 
-- Whether an A query for a CNAME chain ending in NXDOMAIN or NODATA still returns the CNAME records in `Answer`. Standard resolvers do, but we didn't run that case.
+- Whether an A query for a CNAME chain ending in NXDOMAIN or NODATA still returns the CNAME records in `Answer`. Standard resolvers do, but we didn't run that case. Milestone 2 adds a hand-written fixture for the NXDOMAIN case, [`synthetic-chain-nxdomain.A.json`](../tests/fixtures/doh/synthetic-chain-nxdomain.A.json), labelled with a `_synthetic` key. It is not a recording.
 - Responses with `TC: true`, case differences in `name`, and IDN (punycode) names.
 - Behavior from Cloudflare's edge (a deployed Worker) rather than locally.
 
