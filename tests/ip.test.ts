@@ -1,5 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { inRanges, parseCidr, parseIp, type Ip } from "../src/core/ip";
+import {
+  contains,
+  inRanges,
+  isReservedRange,
+  overlaps,
+  parseCidr,
+  parseIp,
+  type Ip
+} from "../src/core/ip";
 
 function ip(text: string): Ip {
   const parsed = parseIp(text);
@@ -166,5 +174,111 @@ describe("inRanges", () => {
 
   it("is false for an empty range list", () => {
     expect(inRanges(ip("1.2.3.4"), [])).toBe(false);
+  });
+});
+
+describe("contains and overlaps", () => {
+  const c = parseCidr;
+
+  it("a range contains itself and narrower ranges inside it", () => {
+    expect(contains(c("10.0.0.0/8"), c("10.0.0.0/8"))).toBe(true);
+    expect(contains(c("10.0.0.0/8"), c("10.200.1.0/24"))).toBe(true);
+    expect(contains(c("10.0.0.0/8"), c("10.1.2.3"))).toBe(true);
+  });
+
+  it("a narrower range does not contain a wider one", () => {
+    expect(contains(c("10.200.1.0/24"), c("10.0.0.0/8"))).toBe(false);
+  });
+
+  it("disjoint ranges neither contain nor overlap", () => {
+    expect(contains(c("10.0.0.0/8"), c("11.0.0.0/24"))).toBe(false);
+    expect(overlaps(c("10.0.0.0/8"), c("11.0.0.0/24"))).toBe(false);
+  });
+
+  it("overlap is symmetric", () => {
+    expect(overlaps(c("10.0.0.0/8"), c("10.1.0.0/16"))).toBe(true);
+    expect(overlaps(c("10.1.0.0/16"), c("10.0.0.0/8"))).toBe(true);
+  });
+
+  it("never across address families", () => {
+    expect(contains(c("::/0"), c("1.2.3.4"))).toBe(false);
+    expect(overlaps(c("0.0.0.0/0"), c("2001:db8::1"))).toBe(false);
+  });
+
+  it("works for IPv6", () => {
+    expect(contains(c("2606:4700::/32"), c("2606:4700:10::/48"))).toBe(true);
+    expect(contains(c("2606:4700::/32"), c("2606:4701::/48"))).toBe(false);
+  });
+});
+
+describe("isReservedRange", () => {
+  const reserved = (text: string) => isReservedRange(parseCidr(text));
+
+  it.each([
+    "0.0.0.0",
+    "0.1.2.3",
+    "10.1.2.3",
+    "100.64.0.1",
+    "127.0.0.1",
+    "169.254.169.254",
+    "172.16.0.1",
+    "172.31.255.255",
+    "192.0.0.1",
+    "192.0.2.1",
+    "192.88.99.1",
+    "192.168.1.0/24",
+    "198.18.0.1",
+    "198.19.255.255",
+    "198.51.100.7",
+    "203.0.113.9",
+    "224.0.0.1",
+    "239.255.255.255",
+    "240.0.0.1",
+    "255.255.255.255"
+  ])("refuses IPv4 %s", (text) => {
+    expect(reserved(text)).toBe(true);
+  });
+
+  it.each([
+    "::",
+    "::1",
+    "64:ff9b::1",
+    "100::1",
+    "fc00::1",
+    "fd12:3456::1",
+    "fe80::1",
+    "ff02::1",
+    "2001::1",
+    "2001:db8::1",
+    "2002::1",
+    "3fff::1"
+  ])("refuses IPv6 %s", (text) => {
+    expect(reserved(text)).toBe(true);
+  });
+
+  it("refuses a range that only partly overlaps a reserved block", () => {
+    expect(reserved("8.0.0.0/4")).toBe(true); // contains 10.0.0.0/8
+    expect(reserved("2000::/3")).toBe(true); // contains 2001:db8::/32
+  });
+
+  it("refuses an IPv4-mapped private address as the IPv4 address", () => {
+    expect(reserved("::ffff:10.0.0.1")).toBe(true);
+  });
+
+  it.each([
+    "1.1.1.1",
+    "8.8.8.8",
+    "104.16.132.229",
+    "100.63.255.255",
+    "100.128.0.0",
+    "172.15.255.255",
+    "172.32.0.0",
+    "198.17.255.255",
+    "223.255.255.255",
+    "2606:4700::6810:84e5",
+    "2606:4700::/32",
+    "2a00:1450:4001::/48"
+  ])("accepts public %s", (text) => {
+    expect(reserved(text)).toBe(false);
   });
 });

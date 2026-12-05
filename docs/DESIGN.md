@@ -196,6 +196,7 @@ interface Inventory {
 | `cloudflare` | List Custom Hostnames on one real zone [8] | `DELETE` on the custom hostname, which also deletes its certificates [1][8]                                          | A real zone owned by the deployer; milestone 5 |
 
 - In `cloudflare` mode the API token is a wrangler secret for a single zone. The API reference lists `SSL and Certificates Read` or `SSL and Certificates Write` as the accepted permissions for listing custom hostnames [8][9]. Spike E confirms what delete needs. Visitors never supply tokens.
+- Until Milestone 5, `PUT /settings` refuses `inventory_source: cloudflare` with `unsupported`.
 - `release` is safe to repeat: a second delete of a hostname that is already gone returns `already_gone`, which counts as success.
 - In `cloudflare` mode the adapter also supplies Cloudflare's own `status` for each hostname (for example `active`, `pending`, `moved`) [3], used as evidence in section 12.
 
@@ -243,7 +244,7 @@ dns_cache(name, rrtype, answer_json, fetched_at, expires_at, PRIMARY KEY (name, 
 
 The SDK also keeps its own tables in the same database. One matters here: `runWorkflow()` writes a row to `cf_agents_workflows` for every run it starts (instance id, binding name, status, metadata). HostBusters reads it only to debug; `checks` and `events` stay the record of truth.
 
-Limits live in `src/config/limits.ts`: 200 hostnames per visitor, 30 stored checks per hostname, 5 checks running at once, 10 hostnames per approval action. The lookup budget per check in section 12 keeps one check well under the Workers Free limit of 50 subrequests per request [19].
+Limits live in `src/config/limits.ts`: 200 hostnames per visitor, 30 stored checks per hostname, 5 checks running at once, 10 hostnames per approval action. Rate limits per visitor (section 17): 30 `POST /hostnames/{id}/check` requests per 10 minutes, at most 6 sweep starts per hour, and one sweep running at a time. The lookup budget per check in section 12 keeps one check well under the Workers Free limit of 50 subrequests per request [19].
 
 ## 11. REST API v1
 
@@ -311,11 +312,13 @@ The CNAME chain comes from the `A` and `AAAA` answers. Spike A showed that an `A
    - The CNAME chain ends elsewhere.
    - Every address is outside Cloudflare's ranges and outside `apex_ips`.
 
-   Cloudflare publishes its ranges as a page, text lists and an API [12]; they are cached for 24 hours with a bundled copy as fallback.
+   Cloudflare publishes its ranges as a page, text lists and an API [12]. HostBusters uses a bundled copy, `src/core/cloudflare-ranges.ts`, generated from the text lists by `scripts/update-cloudflare-ranges.mjs` (run by hand; it refuses any line that `parseCidr` rejects or that `isReservedRange` flags), and checked again by a unit test. Fetching the list at runtime is not done: it would be an outbound request that guarantee 9 does not list.
 
 6. Otherwise, meaning no visible CNAME, at least one address in Cloudflare's ranges and none in `apex_ips`: `cannot_tell`. This includes a mix of Cloudflare and other addresses. Partial routing is not evidence of `no`.
 
 Addresses are parsed strictly: IPv4 octets with a leading zero are refused (they are ambiguous), and an IPv4-mapped IPv6 address (`::ffff:a.b.c.d`) is treated as the IPv4 address. An address that does not parse counts as outside both lists. Likewise, a CNAME target that `normalizeName` refuses (for example one containing an invisible character) counts as elsewhere: it never matches `saas_target`. `apex_ips` entries may be single addresses or CIDR ranges.
+
+**Validating `apex_ips`.** When settings are saved, each entry must parse with `parseCidr`, be no wider than /24 (IPv4) or /48 (IPv6), and touch no private or reserved range: for IPv4 the IANA special-purpose blocks (this network, RFC 1918, carrier-grade NAT, loopback, link-local, IETF protocol assignments, documentation, the old 6to4 relay, benchmarking), multicast and 240.0.0.0/4; for IPv6 anything outside global unicast `2000::/3`, plus `2001::/23`, documentation (`2001:db8::/32`, `3fff::/20`) and 6to4 (`2002::/16`). An IPv4-mapped entry is judged as the IPv4 range it carries. At most 16 entries, with no two equal after parsing. The reason: rule 4 answers `yes` for any address inside `apex_ips`, so a wide range would claim traffic that is not ours. A live customer whose DNS broke would show `healthy` instead of `drifted`, and an abandoned hostname would show `captive`. A private or reserved range is never where public traffic lands.
 
 `not_routing_since` is set the first time the answer is `no` and cleared when it is `yes`. The seven-day threshold in section 6 is measured from it, and mirrors Cloudflare's own seven-day `Moved` window [1][3].
 
@@ -443,7 +446,7 @@ Scheduling uses the agent's `schedule()`. In spike C (local `wrangler dev`, hard
 | State is `captive`             | Re-check every hour                                        |
 | After a DNS error              | 1 m, 5 m, 15 m, then the normal interval                   |
 
-Grace periods: 7 days for `abandoned` and `suspect`, 1 day for `captive`. Demo mode shortens both to 60 seconds and shows a "Demo timing" label.
+Grace periods: 7 days for `abandoned` and `suspect`, 1 day for `captive`. Settings may change them within 1 to 30 days and 1 to 7 days respectively, in whole days. Demo mode shortens both to 60 seconds and shows a "Demo timing" label.
 
 ## 15. Chat agent
 

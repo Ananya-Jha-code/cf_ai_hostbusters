@@ -1,0 +1,59 @@
+// Every fixed limit in one place (DESIGN §10). Section numbers say where
+// each value is specified. Times are milliseconds unless the name says
+// otherwise.
+
+const SECOND = 1000;
+const MINUTE = 60 * SECOND;
+const HOUR = 60 * MINUTE;
+
+// §10: quotas per visitor.
+export const MAX_HOSTNAMES = 200;
+export const MAX_CHECKS_STORED_PER_HOSTNAME = 30;
+export const CHECK_CONCURRENCY = 5;
+export const MAX_APPROVAL_BATCH = 10;
+
+// §12: the DoH client. No answer cache in M2 (§12 says why).
+export const DOH_TIMEOUT_MS = 3 * SECOND;
+export const DOH_MAX_BODY_BYTES = 64 * 1024;
+export const DOH_LOOKUPS_PER_CHECK = 12;
+export const CNAME_MAX_HOPS = 8;
+/** DNS text (record data, comments) is capped at this many characters. */
+export const DNS_TEXT_MAX_CHARS = 255;
+
+// §12: settings validation for apex_ips.
+export const MAX_APEX_IPS = 16;
+/** Widest allowed apex range; a wider one would claim traffic that is not ours. */
+export const APEX_MIN_PREFIX_V4 = 24;
+export const APEX_MIN_PREFIX_V6 = 48;
+
+// §13: findings.
+export const DNS_UNRESOLVABLE_AFTER_ERRORS = 3;
+export const CF_PENDING_TOO_LONG_DAYS = 30;
+
+// §14: cadence and reconcile.
+export const SWEEP_INTERVAL_MS = 24 * HOUR;
+export const DNS_ERROR_RETRY_MS = [
+  1 * MINUTE,
+  5 * MINUTE,
+  15 * MINUTE
+] as const;
+export const APPROVED_RECHECK_MS = 6 * HOUR;
+export const CAPTIVE_RECHECK_MS = 1 * HOUR;
+export const CHECK_STUCK_AFTER_MS = 5 * MINUTE;
+export const RELEASING_STUCK_AFTER_MS = 10 * MINUTE;
+/** More than this share of a sweep moving from routing to not routing halts it. */
+export const CIRCUIT_BREAKER_RATIO = 0.3;
+
+// §14: grace periods, in days, as allowed in settings.
+export const GRACE_DAYS_ABANDONED = { min: 1, max: 30, default: 7 } as const;
+export const GRACE_DAYS_CAPTIVE = { min: 1, max: 7, default: 1 } as const;
+/** Demo mode shortens both grace periods to this (§14). */
+export const DEMO_GRACE_MS = 60 * SECOND;
+
+// §17: rate limits per visitor, so the Worker is not a DNS scanner.
+export const RATE_LIMIT_CHECK_REQUESTS = {
+  max: 30,
+  windowMs: 10 * MINUTE
+} as const;
+export const RATE_LIMIT_SWEEP_STARTS = { max: 6, windowMs: 1 * HOUR } as const;
+export const MAX_SWEEPS_RUNNING = 1;
