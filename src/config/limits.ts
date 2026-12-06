@@ -48,6 +48,10 @@ export const DNS_ERROR_RETRY_MS = [
 export const APPROVED_RECHECK_MS = 6 * HOUR;
 export const CAPTIVE_RECHECK_MS = 1 * HOUR;
 export const CHECK_STUCK_AFTER_MS = 5 * MINUTE;
+/** A one-shot reconcile runs this long after checks are requested, while work remains. */
+export const RECONCILE_DELAY_MS = 6 * MINUTE;
+/** The daily full sweep (every 24 hours), as a cron in UTC. */
+export const DAILY_SWEEP_CRON = "0 4 * * *";
 export const RELEASING_STUCK_AFTER_MS = 10 * MINUTE;
 /** More than this share of a sweep moving from routing to not routing halts it. */
 export const CIRCUIT_BREAKER_RATIO = 0.3;

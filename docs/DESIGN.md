@@ -241,7 +241,7 @@ checks(id PK, hostname_id, generation, sweep_id, started_at, finished_at, outcom
 sweeps(id PK, started_at, finished_at, requested_by, total, checked, by_class_json, halted_reason)
   INDEX (started_at)                           -- latest sweep; summaries
 
-sweep_items(sweep_id, hostname_id, generation, started_at, done_at, outcome,
+sweep_items(sweep_id, hostname_id, generation, started_at, done_at, outcome, class,
             PRIMARY KEY (sweep_id, hostname_id))
   -- one row per hostname in a sweep, so the fan-out survives eviction
 
@@ -251,11 +251,11 @@ events(id INTEGER PK AUTOINCREMENT, hostname_id, generation, from_state, to_stat
   INDEX (check_id) WHERE check_id IS NOT NULL  -- pruning: is a check referenced?
 ```
 
-**Migrations** are versioned in `hb_schema_version`. Migration 1 is the Milestone 2 schema; migration 2 adds `hostnames.inventory_removed_at` for the manual adapter (section 8). Each runs once, in a transaction. `migrate()` runs in the `SweepAgent` constructor before `super()`, so it comes before any other SQL, including the tables the agents and chat SDKs create. A Workers integration test checks that `hb_schema_version` is created before every SDK table. The SDK's tables all start with `cf_agent`, `cf_agents_`, `cf_voice_` or `chat_sdk_`, so they do not clash with ours.
+**Migrations** are versioned in `hb_schema_version`. Migration 1 is the Milestone 2 schema; migration 2 adds `hostnames.inventory_removed_at` for the manual adapter (section 8); migration 3 adds `sweep_items.class`, the class an item ended with (section 14). Each runs once, in a transaction. `migrate()` runs in the `SweepAgent` constructor before `super()`, so it comes before any other SQL, including the tables the agents and chat SDKs create. A Workers integration test checks that `hb_schema_version` is created before every SDK table. The SDK's tables all start with `cf_agent`, `cf_agents_`, `cf_voice_` or `chat_sdk_`, so they do not clash with ours.
 
 **Pruning.** A hostname keeps its newest 30 checks that no event references, plus every check an event references, however old. That is guarantee 7: the evidence behind a state change survives.
 
-**Field updates that are not state changes** never touch `state` and do not write an event. Requesting a check bumps the generation and sets `check_requested_at`, compare-and-set on the generation, with no version bump; a released row is never checked again. Recording a check sets `routes_to_us`, `not_routing_since`, `consecutive_dns_errors` and `last_checked_at`, compare-and-set on the generation, with no version bump (the no-op rule in section 7). `PATCH` of `customer_status` or `customer_ref` is compare-and-set on the version and bumps it, since the row's representation changes; a change of `customer_status` also starts a new generation, so a check already in flight, classified under the old status, is rejected when it records.
+**Field updates that are not state changes** never touch `state` and do not write an event. Requesting a check bumps the generation and sets `check_requested_at`, compare-and-set on the generation, with no version bump; a released row is never checked again. Recording a check sets `routes_to_us`, `not_routing_since`, `consecutive_dns_errors` and `last_checked_at`, compare-and-set on the generation, with no version bump (the no-op rule in section 7). `PATCH` of `customer_status` or `customer_ref` is compare-and-set on the version and bumps it, since the row's representation changes; a change of `customer_status` also starts a new generation and sets `check_requested_at`, so a check already in flight is rejected when it records, and the stuck-check reconcile runs a new one if nothing else does.
 
 **Compare-and-set writes** (section 7) are `UPDATE hostnames SET … WHERE id = ? AND generation = ? AND state = ? AND version = ? RETURNING id`, run inside `ctx.storage.transactionSync` with the event insert. One returned row is a hit; none is `stale`, and the event is not written. `cursor.rowsWritten` is not used for this: the Workers test spike (`spikes/README.md`, M2 step 0) found that it counts index writes too, so a one-row update on an indexed table reports 2. Inserts that must happen at most once (`checks` per generation) use `ON CONFLICT DO NOTHING RETURNING id` the same way.
 
@@ -462,15 +462,21 @@ If `release` or `verify` exhausts its retries, `recordReleaseFailure` returns th
 
 ### Sweeps
 
-A sweep is a fan-out, run by the agent: select every hostname that is not `released`, `releasing` or `kept`, and start `CheckWorkflow` runs five at a time until all are recorded.
+A sweep is a fan-out, run by the agent: select every hostname that is not `released`, `releasing` or `kept`, and start `CheckWorkflow` runs five at a time until all are recorded. One sweep runs at a time, the stuck-check reconcile runs first, and no step needs AI.
+
+The fan-out lives in SQLite (`sweep_items`, `src/agent/sweeps.ts`), not in memory, so a sweep survives eviction. Each item is pending, in flight or done. `refreshSweep` resolves in-flight items, skips pending items whose row has since become `kept`, `releasing` or `released`, finishes the sweep when nothing is left, and otherwise claims pending items up to five in flight. Starting an item is two writes: the claim, then the generation the agent requested; a claim whose request never happened goes back to pending after 5 minutes. Every recorded check, and the reconcile timer, refreshes the running sweep and starts the next items.
+
+An item is done once any check for its hostname exists at the item's generation or later: the sweep needs each hostname checked after it started, and a newer check (the user's own, or a stuck-check retry) does that. An item whose row became `kept`, `releasing` or `released` before it was checked is `skipped`. Each item stores the class it ended with, so `by_class_json` counts every class plus `dns_error` and `skipped`, and `GET /sweeps/{id}` reports `total`, `checked`, `inFlight` and `pending`.
 
 **Circuit breaker.** If more than 30 percent of the hostnames in one sweep change from a routing class to a non-routing class, the sweep is marked `halted`, no new proposals are raised, and approvals are refused with `sweep-halted` until the operator acknowledges it. A sudden mass change far more likely means a wrong `saas_target`, a resolver problem, or our own outage than a real mass departure. The threshold is in `limits.ts`.
 
 ### Reconcile
 
-`SweepAgent` is the source of truth for its rows. The inventory adapter is the source of truth for whether a hostname still exists. Reconcile runs on a schedule and before each sweep.
+`SweepAgent` is the source of truth for its rows. The inventory adapter is the source of truth for whether a hostname still exists. Reconcile runs on a schedule and before each sweep. In Milestone 2 it covers the first row of the table below (stuck checks) and refreshes the running sweep; the rest arrive with the milestones that need them.
 
 Scheduling uses the agent's `schedule()`. In spike C (local `wrangler dev`, hard kill and restart), a callback fired on time after a restart, and one that came due while the server was down fired once on startup, 26 s late. This supports `schedule()` for reconcile and cadence, but it is a local result, not proof of production behaviour across deploys or evictions.
+
+Reconcile is a one-shot timer, not a fixed interval, so an idle visitor's Durable Object is not woken every few minutes. Requesting a check schedules a reconcile 6 minutes later if none is pending; a reconcile reschedules itself while work remains (a running sweep, or a requested check with no check row). The daily sweep is a cron schedule (`0 4 * * *`, UTC), created once per visitor by the first sweep.
 
 | Disagreement                                                                   | Action                                                                            |
 | ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------- |

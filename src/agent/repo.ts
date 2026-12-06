@@ -268,12 +268,17 @@ export function updateCustomerWithin(
     status !== row.customerStatus ? row.generation + 1 : row.generation;
 
   const updated = db.exec(
-    `UPDATE hostnames SET customer_status = ?, customer_ref = ?, generation = ?, version = version + 1, updated_at = ?
+    // A new generation marks a check as due (check_requested_at), so the
+    // stuck-check reconcile runs one if nothing else does (§14).
+    `UPDATE hostnames SET customer_status = ?, customer_ref = ?, generation = ?, version = version + 1, updated_at = ?,
+            check_requested_at = CASE WHEN ? THEN ? ELSE check_requested_at END
       WHERE id = ? AND version = ? AND state <> 'released'
       RETURNING id`,
     status,
     ref,
     generation,
+    now,
+    generation !== row.generation ? 1 : 0,
     now,
     id,
     expectedVersion

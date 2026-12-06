@@ -134,7 +134,12 @@ const MIGRATIONS: readonly (readonly string[])[] = [
   ],
   // 2: the manual inventory adapter (§8). When the hostname was removed
   // from the manual inventory; not a state, which only transition() sets.
-  [`ALTER TABLE hostnames ADD COLUMN inventory_removed_at INTEGER`]
+  [`ALTER TABLE hostnames ADD COLUMN inventory_removed_at INTEGER`],
+  // 3: the class an item ended with, so a sweep's summary does not depend
+  // on which check satisfied it (§14 Sweeps).
+  [
+    `ALTER TABLE sweep_items ADD COLUMN class TEXT CHECK (class IN (${CLASSES}))`
+  ]
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

@@ -395,7 +395,9 @@ describe("field updates that are not state changes", () => {
           customerStatus: "active",
           generation: 1,
           version: 2,
-          state: "unknown"
+          state: "unknown",
+          // A new generation marks a check as due.
+          checkRequestedAt: T0 + 1
         }
       });
       expect(

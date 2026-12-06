@@ -20,11 +20,27 @@ import {
 import { storageDb } from "./agent/db";
 import { getHostname, getSettings, bumpGeneration } from "./agent/repo";
 import { migrate } from "./agent/schema";
+import {
+  createSweep,
+  getSweep,
+  markItemRequested,
+  markItemSkipped,
+  reconcileWorkRemains,
+  refreshSweep,
+  runningSweepId,
+  type SweepView
+} from "./agent/sweeps";
+import { DAILY_SWEEP_CRON, RECONCILE_DELAY_MS } from "./config/limits";
 import { checkInstanceId, dnsErrorRetryDelayMs } from "./core/check-plan";
 import { isAlreadyExistsError } from "./core/errors";
 import type { CheckParams } from "./workflows/check";
 
 export { CheckWorkflow } from "./workflows/check";
+
+export type StartSweepResult =
+  | { status: "started"; sweepId: number; total: number }
+  | { status: "already-running"; sweepId: number }
+  | { status: "no-settings" };
 
 export type RequestCheckResult =
   | {
@@ -85,8 +101,10 @@ export class SweepAgent extends AIChatAgent<Env> {
         { hostnameId, generation, sweepId: options.sweepId ?? null },
         { id: instanceId }
       );
+      await this.ensureReconcileScheduled();
       return { status: "started", generation, instanceId };
     } catch (e) {
+      await this.ensureReconcileScheduled();
       if (isAlreadyExistsError(e))
         return { status: "already-running", generation, instanceId };
       console.error("CheckWorkflow did not start", { hostnameId, generation });
@@ -105,6 +123,9 @@ export class SweepAgent extends AIChatAgent<Env> {
   /** CheckWorkflow record step. A DNS error schedules a retry (§14 cadence). */
   async recordCheck(input: CheckRecordInput): Promise<RecordOutcome> {
     const result = recordCheck(this.db, input, Date.now());
+    // Any recorded check may finish a sweep item; start the next ones.
+    const sweepId = runningSweepId(this.db);
+    if (sweepId !== null) await this.pumpSweep(sweepId);
     if (result.status === "recorded" && result.outcome === "dns_error") {
       const delay = dnsErrorRetryDelayMs(result.consecutiveDnsErrors);
       if (delay !== null) {
@@ -125,6 +146,87 @@ export class SweepAgent extends AIChatAgent<Env> {
     const row = getHostname(this.db, payload.hostnameId);
     if (row === null || row.generation !== payload.generation) return;
     await this.requestCheck(payload.hostnameId);
+  }
+
+  // ---- Sweeps (DESIGN §14).
+
+  /**
+   * Starts a sweep over every hostname that is not kept, releasing or
+   * released. Reconcile runs first. One sweep at a time. Works with no AI.
+   */
+  async startSweep(
+    requestedBy: "user" | "schedule" | "model"
+  ): Promise<StartSweepResult> {
+    await this.reconcileStuckChecks();
+    const created = createSweep(this.db, requestedBy, Date.now());
+    if (created.status !== "created") return created;
+    await this.ensureDailySweep();
+    await this.pumpSweep(created.sweepId);
+    return {
+      status: "started",
+      sweepId: created.sweepId,
+      total: created.total
+    };
+  }
+
+  getSweep(sweepId: number): SweepView | null {
+    return getSweep(this.db, sweepId);
+  }
+
+  /** Scheduled daily (cron). */
+  async dailySweep(): Promise<void> {
+    await this.startSweep("schedule");
+  }
+
+  /**
+   * Starts checks for claimed items. A claimed item whose check cannot be
+   * requested is skipped, which frees a slot, so it refreshes again. A
+   * start that failed keeps its item in flight: the generation is bumped,
+   * so the stuck-check reconcile retries it.
+   */
+  private async pumpSweep(sweepId: number): Promise<void> {
+    for (;;) {
+      const { claimed } = refreshSweep(this.db, sweepId, Date.now());
+      if (claimed.length === 0) return;
+      let skipped = false;
+      for (const hostnameId of claimed) {
+        const r = await this.requestCheck(hostnameId, { sweepId });
+        if ("generation" in r) {
+          markItemRequested(this.db, sweepId, hostnameId, r.generation);
+        } else {
+          markItemSkipped(this.db, sweepId, hostnameId, Date.now());
+          skipped = true;
+        }
+      }
+      if (!skipped) return;
+    }
+  }
+
+  /**
+   * §14 reconcile, on a one-shot timer while work remains: stuck checks,
+   * then the running sweep. Reschedules itself until nothing is left.
+   */
+  async reconcile(): Promise<void> {
+    await this.reconcileStuckChecks();
+    const sweepId = runningSweepId(this.db);
+    if (sweepId !== null) await this.pumpSweep(sweepId);
+    if (reconcileWorkRemains(this.db)) await this.ensureReconcileScheduled();
+  }
+
+  /** One future reconcile at a time. */
+  private async ensureReconcileScheduled(): Promise<void> {
+    const nowSeconds = Date.now() / 1000;
+    const pending = this.getSchedules().some(
+      (s) => s.callback === "reconcile" && s.time > nowSeconds
+    );
+    if (!pending) await this.schedule(RECONCILE_DELAY_MS / 1000, "reconcile");
+  }
+
+  /** One daily sweep schedule per visitor. */
+  private async ensureDailySweep(): Promise<void> {
+    if (!this.getSchedules().some((s) => s.callback === "dailySweep")) {
+      await this.schedule(DAILY_SWEEP_CRON, "dailySweep");
+    }
   }
 
   /** §14 reconcile: re-request checks stuck for over 5 minutes. */
