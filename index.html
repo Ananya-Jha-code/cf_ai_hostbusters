@@ -9,13 +9,7 @@
     />
     <title>Agent Starter</title>
     <link rel="icon" href="/favicon.ico" />
-    <script>
-      (() => {
-        const mode = localStorage.getItem("theme") || "light";
-        document.documentElement.setAttribute("data-mode", mode);
-        document.documentElement.style.colorScheme = mode;
-      })();
-    </script>
+    <script src="/theme.js"></script>
   </head>
   <body>
     <div id="root"></div>

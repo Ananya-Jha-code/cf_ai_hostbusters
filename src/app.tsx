@@ -14,8 +14,7 @@ import {
   Text
 } from "@cloudflare/kumo";
 import { Toasty, useKumoToastManager } from "@cloudflare/kumo/components/toast";
-import { Streamdown } from "streamdown";
-import { code } from "@streamdown/code";
+import { SafeMarkdown } from "./ui/safe-markdown";
 import {
   PaperPlaneRightIcon,
   StopIcon,
@@ -563,24 +562,6 @@ function Chat() {
                     );
                   }
 
-                  if (
-                    part.type === "file" &&
-                    part.mediaType.startsWith("image/")
-                  ) {
-                    return (
-                      <div
-                        key={key}
-                        className={`flex ${isUser ? "justify-end" : "justify-start"}`}
-                      >
-                        <img
-                          src={part.url}
-                          alt="Attachment"
-                          className="max-h-64 rounded-xl border border-kumo-line object-contain"
-                        />
-                      </div>
-                    );
-                  }
-
                   if (part.type === "text") {
                     if (!part.text) return null;
 
@@ -597,14 +578,12 @@ function Chat() {
                     return (
                       <div key={key} className="flex justify-start">
                         <div className="max-w-[85%] rounded-2xl rounded-bl-md bg-kumo-base text-kumo-default leading-relaxed">
-                          <Streamdown
+                          {/* §17: sanitized markdown, https links only, no images. */}
+                          <SafeMarkdown
                             className="sd-theme rounded-2xl rounded-bl-md p-3"
-                            plugins={{ code }}
-                            controls={false}
                             isAnimating={isLastAssistant && isStreaming}
-                          >
-                            {part.text}
-                          </Streamdown>
+                            text={part.text}
+                          />
                         </div>
                       </div>
                     );

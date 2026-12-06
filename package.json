@@ -27,7 +27,6 @@
     "@cloudflare/ai-chat": "^0.12.3",
     "@cloudflare/kumo": "^2.6.0",
     "@phosphor-icons/react": "^2.1.10",
-    "@streamdown/code": "^1.1.1",
     "agents": "^0.34.1",
     "ai": "^7.0.187",
     "react": "^19.2.7",
