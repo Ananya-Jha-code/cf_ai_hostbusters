@@ -7,6 +7,7 @@ import {
   CircleIcon,
   GearIcon,
   MoonIcon,
+  SparkleIcon,
   SunIcon,
   UploadSimpleIcon
 } from "@phosphor-icons/react";
@@ -14,6 +15,7 @@ import { ApiError, browserApi, type Api } from "./ui/api";
 import { ChatPanel } from "./ui/chat-panel";
 import { HostnameDrawer } from "./ui/hostname-drawer";
 import { ImportBox } from "./ui/import-box";
+import { loadSampleData } from "./ui/sample-data";
 import { SettingsPanel } from "./ui/settings-panel";
 import { HostnameTable } from "./ui/hostname-table";
 import { SweepSummary } from "./ui/sweep-summary";
@@ -108,6 +110,15 @@ function Workspace({ api, visitorId }: { api: Api; visitorId: string }) {
   const [selected, setSelected] = useState<number | null>(null);
   const closeDrawer = useCallback(() => setSelected(null), []);
   const [panel, setPanel] = useState<"settings" | "import" | null>(null);
+  const [sampleMessage, setSampleMessage] = useState<string | null>(null);
+  const [loadingSample, setLoadingSample] = useState(false);
+  const loadSample = async () => {
+    setLoadingSample(true);
+    setSampleMessage(null);
+    const r = await loadSampleData(api, (q) => window.confirm(q));
+    setSampleMessage(r.message);
+    setLoadingSample(false);
+  };
   const toggle = (p: "settings" | "import") =>
     setPanel((cur) => (cur === p ? null : p));
   const now = useNow();
@@ -173,7 +184,21 @@ function Workspace({ api, visitorId }: { api: Api; visitorId: string }) {
             >
               Import hostnames
             </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              icon={<SparkleIcon size={14} />}
+              disabled={loadingSample}
+              onClick={loadSample}
+            >
+              {loadingSample ? "Loading..." : "Load sample data"}
+            </Button>
           </div>
+          {sampleMessage !== null && (
+            <Text size="xs" variant="secondary">
+              {sampleMessage}
+            </Text>
+          )}
           {panel === "settings" && <SettingsPanel api={api} />}
           {panel === "import" && <ImportBox api={api} />}
           <SweepSummary api={api} state={agentState} />
