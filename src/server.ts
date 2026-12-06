@@ -7,7 +7,8 @@ import {
   isStepCount,
   pruneMessages,
   streamText,
-  tool
+  tool,
+  type LanguageModel
 } from "ai";
 import { z } from "zod";
 import {
@@ -48,7 +49,11 @@ import {
   runningSweepId,
   type SweepView
 } from "./agent/sweeps";
-import { DAILY_SWEEP_CRON, RECONCILE_DELAY_MS } from "./config/limits";
+import {
+  CHAT_MODEL_ID,
+  DAILY_SWEEP_CRON,
+  RECONCILE_DELAY_MS
+} from "./config/limits";
 import { checkInstanceId, dnsErrorRetryDelayMs } from "./core/check-plan";
 import { isAlreadyExistsError } from "./core/errors";
 import type { CheckParams } from "./workflows/check";
@@ -345,13 +350,21 @@ export class SweepAgent extends AIChatAgent<Env> {
     return results;
   }
 
-  async onChatMessage(_onFinish: unknown, options?: OnChatMessageOptions) {
-    const ai = createAI({ binding: this.env.AI });
+  // ---- Chat (DESIGN §15).
 
+  /**
+   * The chat model: Llama 3.3 on Workers AI through `createAI`. Integration
+   * tests replace this on the instance with a scripted mock (DESIGN §19),
+   * so the chat path runs in workerd with no AI binding.
+   */
+  chatModel(): LanguageModel {
+    const ai = createAI({ binding: this.env.AI });
+    return ai(CHAT_MODEL_ID, { sessionAffinity: this.sessionAffinity });
+  }
+
+  async onChatMessage(_onFinish: unknown, options?: OnChatMessageOptions) {
     const result = streamText({
-      model: ai("@cf/meta/llama-3.3-70b-instruct-fp8-fast", {
-        sessionAffinity: this.sessionAffinity
-      }),
+      model: this.chatModel(),
       instructions: `You are a helpful assistant that can understand images. You can check the weather, get the user's timezone, run calculations, and schedule tasks. When users share images, describe what you see and answer questions about them.
 
 ${getSchedulePrompt({ date: new Date() })}

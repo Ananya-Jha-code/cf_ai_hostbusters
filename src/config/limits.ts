@@ -64,6 +64,9 @@ export const GRACE_DAYS_CAPTIVE = { min: 1, max: 7, default: 1 } as const;
 /** Demo mode shortens both grace periods to this (§14). */
 export const DEMO_GRACE_MS = 60 * SECOND;
 
+// §15: the chat model (Workers AI, function calling, 24,000-token context).
+export const CHAT_MODEL_ID = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+
 // §17: rate limits per visitor, so the Worker is not a DNS scanner.
 export const RATE_LIMIT_CHECK_REQUESTS = {
   max: 30,
