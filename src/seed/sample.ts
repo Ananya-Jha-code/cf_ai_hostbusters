@@ -19,6 +19,20 @@
 import type { HostnameClass, RoutesToUs } from "../core/classify";
 import type { FindingCode } from "../core/findings";
 
+/**
+ * Shown wherever sample rows appear, so a drifted or captive row does not
+ * read as a claim about the company behind the public site.
+ */
+export const SAMPLE_NOTE =
+  "Sample data: public sites used as examples, not real customers. Their customer statuses and the CNAME target are made up; each class comes from the site's live DNS checked against those made-up settings, and says nothing about the company.";
+
+/** Every sample row's customer reference starts with this. */
+export const SAMPLE_REF_PREFIX = "sample-";
+
+export function isSampleRef(ref: string | null | undefined): boolean {
+  return typeof ref === "string" && ref.startsWith(SAMPLE_REF_PREFIX);
+}
+
 export const SAMPLE_SETTINGS = {
   saas_target: "www.microsoft.com-c-3.edgekey.net",
   apex_ips: ["8.8.8.0/24"],

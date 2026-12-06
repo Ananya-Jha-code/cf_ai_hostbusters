@@ -15,7 +15,9 @@ import { ApiError, browserApi, type Api } from "./ui/api";
 import { ChatPanel } from "./ui/chat-panel";
 import { HostnameDrawer } from "./ui/hostname-drawer";
 import { ImportBox } from "./ui/import-box";
+import { isSampleRef } from "./seed/sample";
 import { loadSampleData } from "./ui/sample-data";
+import { SampleNote } from "./ui/sample-note";
 import { SettingsPanel } from "./ui/settings-panel";
 import { HostnameTable } from "./ui/hostname-table";
 import { SweepSummary } from "./ui/sweep-summary";
@@ -201,6 +203,9 @@ function Workspace({ api, visitorId }: { api: Api; visitorId: string }) {
           )}
           {panel === "settings" && <SettingsPanel api={api} />}
           {panel === "import" && <ImportBox api={api} />}
+          {hostnames.rows?.some((r) => isSampleRef(r.customer_ref)) && (
+            <SampleNote />
+          )}
           <SweepSummary api={api} state={agentState} />
           <HostnameTable
             rows={hostnames.rows}

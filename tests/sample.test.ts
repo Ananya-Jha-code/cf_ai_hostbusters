@@ -7,7 +7,12 @@ import { describe, expect, it, vi } from "vitest";
 import { parseImportRows } from "../src/agent/import";
 import { validateSettings } from "../src/core/settings";
 import { HostnameClassSchema } from "../src/core/schemas";
-import { SAMPLE_ROWS, SAMPLE_SETTINGS } from "../src/seed/sample";
+import {
+  isSampleRef,
+  SAMPLE_NOTE,
+  SAMPLE_ROWS,
+  SAMPLE_SETTINGS
+} from "../src/seed/sample";
 import { ApiError, type Api } from "../src/ui/api";
 import { loadSampleData } from "../src/ui/sample-data";
 
@@ -25,6 +30,15 @@ describe("the sample", () => {
       "user"
     );
     expect(r.ok && r.rows.every((x) => x.ok)).toBe(true);
+  });
+
+  it("every row is marked as an example, and the note says so", () => {
+    for (const r of SAMPLE_ROWS) expect(isSampleRef(r.customer_ref)).toBe(true);
+    expect(isSampleRef("acct-1042")).toBe(false);
+    expect(isSampleRef(null)).toBe(false);
+    expect(SAMPLE_NOTE).toMatch(
+      /public sites used as examples, not real customers/i
+    );
   });
 
   it("covers every class but suspect, and a cannot_tell healthy", () => {

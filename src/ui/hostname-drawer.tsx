@@ -14,6 +14,8 @@ import {
   type ShownFinding
 } from "./detail";
 import { relativeTime, STATE_INFO } from "./format";
+import { isSampleRef } from "../seed/sample";
+import { SampleNote } from "./sample-note";
 import { StateBadge } from "./state-badge";
 
 type Loaded = { row: HostnameDetail; checks: CheckView[]; events: EventView[] };
@@ -181,6 +183,7 @@ export function HostnameDrawer({
           {error !== null && <Text variant="secondary">{error}</Text>}
           {row && (
             <>
+              {isSampleRef(row.customer_ref) && <SampleNote />}
               <div className="space-y-2">
                 <Text size="sm" variant="secondary">
                   {STATE_INFO[row.state].explain}

@@ -3,6 +3,8 @@
 import { Surface, Text } from "@cloudflare/kumo";
 import type { HostnameView } from "./api";
 import { relativeTime, sortHostnames } from "./format";
+import { isSampleRef } from "../seed/sample";
+import { ExampleTag } from "./sample-note";
 import { StateBadge } from "./state-badge";
 
 const DAY_MS = 86_400_000;
@@ -69,6 +71,7 @@ export function HostnameTable({
                 >
                   {r.hostname}
                 </button>
+                {isSampleRef(r.customer_ref) && <ExampleTag />}
               </td>
               <td className="px-4 py-2">
                 <StateBadge state={r.state} />
