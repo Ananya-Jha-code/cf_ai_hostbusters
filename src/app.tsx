@@ -6,6 +6,9 @@ import { Toasty } from "@cloudflare/kumo/components/toast";
 import { CircleIcon, MoonIcon, SunIcon } from "@phosphor-icons/react";
 import { ApiError, browserApi, type Api } from "./ui/api";
 import { ChatPanel } from "./ui/chat-panel";
+import { HostnameTable } from "./ui/hostname-table";
+import { SweepSummary } from "./ui/sweep-summary";
+import { useHostnames, useNow } from "./ui/use-hostnames";
 
 function ThemeToggle() {
   const [dark, setDark] = useState(
@@ -92,10 +95,14 @@ function Session() {
 
 function Workspace({ api, visitorId }: { api: Api; visitorId: string }) {
   const [connected, setConnected] = useState(false);
+  const [agentState, setAgentState] = useState<AgentState | undefined>();
+  const [, setSelected] = useState<number | null>(null);
+  const now = useNow();
   // The generic is the agent's state type (DESIGN §11), not the class.
   const agent = useAgent<AgentState>({
     agent: "SweepAgent",
     name: visitorId,
+    onStateUpdate: useCallback((s: AgentState) => setAgentState(s), []),
     onOpen: useCallback(() => setConnected(true), []),
     // A WebSocket upgrade refused with 401 is invisible to the page, so a
     // close asks /session: a 401 there reloads (browserApi).
@@ -104,6 +111,7 @@ function Workspace({ api, visitorId }: { api: Api; visitorId: string }) {
       api.getSession().catch(() => {});
     }, [api])
   });
+  const hostnames = useHostnames(api, agentState?.change);
 
   return (
     <div className="flex flex-col h-screen bg-kumo-elevated">
@@ -133,8 +141,19 @@ function Workspace({ api, visitorId }: { api: Api; visitorId: string }) {
         </div>
       </header>
 
-      <main className="flex-1 min-h-0">
-        <ChatPanel agent={agent} connected={connected} />
+      <main className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_440px] overflow-y-auto lg:overflow-hidden">
+        <section className="min-h-0 lg:overflow-y-auto p-5 space-y-4">
+          <SweepSummary api={api} state={agentState} />
+          <HostnameTable
+            rows={hostnames.rows}
+            error={hostnames.error}
+            now={now}
+            onSelect={setSelected}
+          />
+        </section>
+        <aside className="min-h-[32rem] lg:min-h-0 border-t lg:border-t-0 lg:border-l border-kumo-line">
+          <ChatPanel agent={agent} connected={connected} />
+        </aside>
       </main>
 
       <footer className="flex justify-center py-2 border-t border-kumo-line bg-kumo-base">
