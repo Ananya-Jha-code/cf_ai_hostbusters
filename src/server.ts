@@ -48,7 +48,7 @@ import {
 } from "./agent/sweeps";
 import { consumeChatTurn } from "./agent/chat-turns";
 import { pruneHistory } from "./ai/history";
-import { buildReadTools } from "./ai/tools";
+import { buildChatTools } from "./ai/tools";
 import { killSwitchOn } from "./ai/kill-switch";
 import { fixedReply, KILL_SWITCH_REPLY, turnLimitReply } from "./ai/replies";
 import {
@@ -432,7 +432,11 @@ export class SweepAgent extends AIChatAgent<Env> {
       // §15: earlier turns as text only, within the history budget.
       messages: await convertToModelMessages(pruneHistory(this.messages)),
       maxOutputTokens: CHAT_MAX_OUTPUT_TOKENS,
-      tools: buildReadTools({ db: this.db, now: Date.now }),
+      tools: buildChatTools({
+        db: this.db,
+        now: Date.now,
+        startSweep: () => this.startSweep("model")
+      }),
       // §15: a malformed or unknown tool call is a step too.
       stopWhen: isStepCount(CHAT_MAX_STEPS),
       abortSignal: options?.abortSignal

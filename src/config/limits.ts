@@ -89,6 +89,10 @@ export const TOOL_RESULT_MAX_LIST = 8;
 export const LIST_HOSTNAMES_MAX = 50;
 /** Checks get_history returns at most. */
 export const GET_HISTORY_MAX = 10;
+/** Hostnames in one import_hostnames call (a list typed into chat). */
+export const CHAT_IMPORT_MAX = 50;
+/** The import_hostnames argument, in characters (the answer is capped at 1,024 tokens anyway). */
+export const CHAT_IMPORT_MAX_CHARS = 4000;
 /** §17: chat turns per visitor, every window applies. */
 export const CHAT_TURN_LIMITS = [
   { max: 20, windowMs: 1 * HOUR },

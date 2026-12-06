@@ -4,7 +4,7 @@
 // text reaches the model only as quoted data.
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { recordCheck } from "../../src/agent/checks";
 import { storageDb, type Db } from "../../src/agent/db";
 import { importHostnames } from "../../src/agent/import";
@@ -22,6 +22,7 @@ let clients: ChatClient[] = [];
 afterEach(() => {
   for (const c of clients) c.close();
   clients = [];
+  vi.restoreAllMocks();
 });
 
 const T0 = Date.now() - 60_000;
@@ -126,7 +127,9 @@ describe("read tools", () => {
       "explain_finding",
       "get_history",
       "get_hostname",
+      "import_hostnames",
       "list_hostnames",
+      "start_sweep",
       "sweep_summary"
     ]);
   });
@@ -239,6 +242,169 @@ describe("read tools", () => {
     expect(toolResultsIn(b.model, 1)[0].output.value).toMatchObject({
       total: 0,
       items: []
+    });
+  });
+});
+
+/** Every DoH query answers NXDOMAIN, built fresh per call (spike: pool finding 2). */
+function mockDohNxdomain() {
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const url = new URL(new Request(input as RequestInfo, init).url);
+    const name = url.searchParams.get("name")!;
+    const type = { A: 1, AAAA: 28, NS: 2, CNAME: 5 }[
+      url.searchParams.get("type")!
+    ]!;
+    return Response.json({ Status: 3, TC: false, Question: [{ name, type }] });
+  });
+}
+
+async function waitForSweepEnd(c: ChatClient, sweepId: number): Promise<void> {
+  for (let i = 0; i < 100; i++) {
+    const done = await inAgent(
+      c,
+      (db) =>
+        db.exec<{ f: number | null }>(
+          "SELECT finished_at AS f FROM sweeps WHERE id = ?",
+          sweepId
+        )[0]?.f
+    );
+    if (done !== null && done !== undefined) return;
+    await new Promise((r) => setTimeout(r, 50));
+  }
+  throw new Error("sweep did not finish");
+}
+
+describe("action tools", () => {
+  it("import_hostnames creates unknown rows as the model, and leaves existing rows alone", async () => {
+    const { c, model } = await chatWith([
+      {
+        tool: "import_hostnames",
+        input: { hostnames: "new.customer-d.com, SHOP.customer-a.com\nchurned" }
+      },
+      { text: "done" }
+    ]);
+    expect(toolResultsIn(model, 1)[0].output.value).toMatchObject({
+      created: 1,
+      unchanged: 1,
+      refused: 1,
+      results: [
+        { hostname: "new.customer-d.com", result: "created" },
+        { hostname: "shop.customer-a.com", result: "unchanged" },
+        { input: "churned", result: "refused", reason: "invalid-hostname" }
+      ]
+    });
+    const rows = await inAgent(c, (db) =>
+      db.exec<{
+        hostname: string;
+        state: string;
+        customer_status: string;
+        version: number;
+      }>(
+        "SELECT hostname, state, customer_status, version FROM hostnames ORDER BY id"
+      )
+    );
+    expect(rows).toContainEqual({
+      hostname: "new.customer-d.com",
+      state: "unknown",
+      customer_status: "unknown",
+      version: 1
+    });
+    expect(rows).toContainEqual(
+      expect.objectContaining({
+        hostname: "shop.customer-a.com",
+        state: "abandoned",
+        customer_status: "churned"
+      })
+    );
+    const actors = await inAgent(c, (db) =>
+      db.exec<{ actor: string }>(
+        "SELECT e.actor FROM events e JOIN hostnames h ON h.id = e.hostname_id WHERE h.hostname = 'new.customer-d.com'"
+      )
+    );
+    expect(actors).toEqual([{ actor: "model" }]);
+  });
+
+  it("import_hostnames refuses a customer status argument and imports nothing", async () => {
+    const { c, model } = await chatWith([
+      {
+        tool: "import_hostnames",
+        input: { hostnames: "x.customer-e.com", customer_status: "churned" }
+      },
+      { text: "done" }
+    ]);
+    expect(toolResultsIn(model, 1)[0].output.type).toMatch(/^error/);
+    const n = await inAgent(
+      c,
+      (db) =>
+        db.exec<{ n: number }>(
+          "SELECT COUNT(*) AS n FROM hostnames WHERE hostname = 'x.customer-e.com'"
+        )[0].n
+    );
+    expect(n).toBe(0);
+  });
+
+  it("start_sweep says started, with no result, and the sweep is the model's", async () => {
+    mockDohNxdomain();
+    const { c, model } = await chatWith([
+      { tool: "start_sweep", input: {} },
+      { text: "started" }
+    ]);
+    const value = toolResultsIn(model, 1)[0].output.value as {
+      sweep_id: number;
+    };
+    expect(value).toEqual({
+      status: "started",
+      sweep_id: expect.any(Number),
+      hostnames: 3,
+      note: "Checks run in the background. Classes are not known yet; call sweep_summary later."
+    });
+    const by = await inAgent(
+      c,
+      (db) =>
+        db.exec<{ requested_by: string }>(
+          "SELECT requested_by FROM sweeps WHERE id = ?",
+          value.sweep_id
+        )[0]
+    );
+    expect(by).toEqual({ requested_by: "model" });
+    await waitForSweepEnd(c, value.sweep_id);
+  });
+
+  it("start_sweep counts against the same sweep rate limit as REST", async () => {
+    const c = await openChat();
+    clients.push(c);
+    await inAgent(c, (db) => {
+      seed(db);
+      for (let i = 0; i < 6; i++)
+        db.exec(
+          "INSERT INTO rate_events (kind, at) VALUES ('sweep-start', ?)",
+          Date.now() - i * 1000
+        );
+    });
+    const model = scriptedModel([
+      { tool: "start_sweep", input: {} },
+      { text: "limited" }
+    ]);
+    await c.useModel(model);
+    c.send(chatRequest("r1", [userMessage("sweep")]));
+    await c.response("r1");
+    expect(toolResultsIn(model, 1)[0].output.value).toMatchObject({
+      status: "rate-limited"
+    });
+    const sweeps = await inAgent(
+      c,
+      (db) => db.exec<{ n: number }>("SELECT COUNT(*) AS n FROM sweeps")[0].n
+    );
+    expect(sweeps).toBe(0);
+  });
+
+  it("start_sweep without settings says so", async () => {
+    const { model } = await chatWith(
+      [{ tool: "start_sweep", input: {} }, { text: "x" }],
+      { seed: false }
+    );
+    expect(toolResultsIn(model, 1)[0].output.value).toMatchObject({
+      status: "no-settings"
     });
   });
 });

@@ -9,6 +9,7 @@
 // - Lists are cut to TOOL_RESULT_MAX_LIST, and a whole result to
 //   TOOL_RESULT_MAX_CHARS, with the totals so the model knows it is cut.
 // - Times are ISO strings.
+import type { ImportResult } from "../agent/import";
 import type { CheckRow, HostnameRow } from "../agent/rows";
 import type { SweepView } from "../agent/sweeps";
 import { TOOL_RESULT_MAX_CHARS, TOOL_RESULT_MAX_LIST } from "../config/limits";
@@ -260,6 +261,84 @@ export function sweepSummaryResult(view: SweepView | null) {
     by_class: view.byClass,
     halted_reason: view.haltedReason
   };
+}
+
+// -------------------------------------------------------- import_hostnames
+
+/** A list the user typed: commas, semicolons, spaces or new lines. */
+export function splitHostnameList(text: string): string[] {
+  return text.split(/[\s,;]+/).filter((t) => t.length > 0);
+}
+
+const ECHO_MAX_CHARS = 100;
+
+export function importToolResult(
+  result: ImportResult,
+  inputs: readonly string[]
+) {
+  if (!result.ok) return { error: result.error };
+  const lines = result.results.map((r) =>
+    r.ok
+      ? { hostname: r.hostname, result: r.outcome }
+      : {
+          // What the model sent, cleaned: it may be anything.
+          input: sanitizeDnsText(inputs[r.index] ?? "").slice(
+            0,
+            ECHO_MAX_CHARS
+          ),
+          result: "refused",
+          reason: r.error,
+          ...(r.detail !== undefined ? { detail: r.detail } : {})
+        }
+  );
+  const out: Record<string, unknown> & { results: unknown[] } = {
+    created: result.counts.created,
+    unchanged: result.counts.unchanged,
+    refused: result.counts.refused,
+    note: "New rows have customer status unknown and are checked by the next sweep. Existing rows are left as they are.",
+    results: lines
+  };
+  while (
+    out.results.length > 0 &&
+    JSON.stringify(out).length > TOOL_RESULT_MAX_CHARS
+  ) {
+    out.results.pop();
+    out.results_truncated = true;
+  }
+  return out;
+}
+
+// ------------------------------------------------------------- start_sweep
+
+export type SweepStart =
+  | { status: "started"; sweepId: number; total: number }
+  | { status: "already-running"; sweepId: number }
+  | { status: "no-settings" }
+  | { status: "rate-limited"; retryAfterSeconds: number };
+
+/** §15: "started", never a result: the checks have not run yet. */
+export function startSweepToolResult(r: SweepStart) {
+  switch (r.status) {
+    case "started":
+      return {
+        status: "started",
+        sweep_id: r.sweepId,
+        hostnames: r.total,
+        note: "Checks run in the background. Classes are not known yet; call sweep_summary later."
+      };
+    case "already-running":
+      return { status: "already-running", sweep_id: r.sweepId };
+    case "no-settings":
+      return {
+        status: "no-settings",
+        detail: "Save the settings (the provider's CNAME target) first."
+      };
+    case "rate-limited":
+      return {
+        status: "rate-limited",
+        retry_after_seconds: r.retryAfterSeconds
+      };
+  }
 }
 
 // --------------------------------------------------------- explain_finding

@@ -15,16 +15,27 @@ import {
   listChecks,
   listHostnames
 } from "../agent/repo";
+import { consumeRate } from "../agent/api";
+import { importHostnames } from "../agent/import";
 import { getSweep, latestSweepId } from "../agent/sweeps";
-import { GET_HISTORY_MAX, LIST_HOSTNAMES_MAX } from "../config/limits";
+import {
+  CHAT_IMPORT_MAX,
+  CHAT_IMPORT_MAX_CHARS,
+  GET_HISTORY_MAX,
+  LIST_HOSTNAMES_MAX
+} from "../config/limits";
 import { normalizeHostname } from "../core/hostname";
 import { StateSchema } from "../core/schemas";
 import {
   explainFindingResult,
   historyResult,
   hostnameResult,
+  importToolResult,
   listHostnamesResult,
-  sweepSummaryResult
+  splitHostnameList,
+  startSweepToolResult,
+  sweepSummaryResult,
+  type SweepStart
 } from "./tool-results";
 
 const HostnameArg = z
@@ -64,12 +75,79 @@ export const TOOL_INPUT_SCHEMAS = {
       .min(1)
       .max(64)
       .describe("A finding code, for example CNAME_ELSEWHERE")
-  })
+  }),
+  // Strict: an extra argument such as customer_status is an error the
+  // model sees, not something silently dropped (§15, §16.5).
+  import_hostnames: z.strictObject({
+    hostnames: z
+      .string()
+      .min(1)
+      .max(CHAT_IMPORT_MAX_CHARS)
+      .describe(
+        `Bare hostnames the user typed, separated by commas or new lines. At most ${CHAT_IMPORT_MAX}.`
+      )
+  }),
+  start_sweep: z.object({})
 } as const;
 
 export interface ToolDeps {
   db: Db;
   now: () => number;
+}
+
+export interface ChatToolDeps extends ToolDeps {
+  /** SweepAgent.startSweep("model"), after the rate limit allowed it. */
+  startSweep: () => Promise<Exclude<SweepStart, { status: "rate-limited" }>>;
+}
+
+/**
+ * Every chat tool (§15). The only two that change anything create
+ * `unknown` rows from bare hostnames and start a sweep; none approves,
+ * releases, cancels, keeps or edits (§16.5, tests/tool-allowlist.test.ts).
+ */
+export function buildChatTools(deps: ChatToolDeps) {
+  const { db, now } = deps;
+  return {
+    ...buildReadTools(deps),
+
+    import_hostnames: tool({
+      description:
+        "Add hostnames the user typed to the inventory, as new rows with customer status unknown. Cannot set or change a customer status, and leaves existing rows unchanged. Only when the user asks to add hostnames.",
+      inputSchema: TOOL_INPUT_SCHEMAS.import_hostnames,
+      execute: async ({ hostnames }) => {
+        const inputs = splitHostnameList(hostnames);
+        if (inputs.length === 0)
+          return { error: "no-hostnames", detail: "the list was empty" };
+        if (inputs.length > CHAT_IMPORT_MAX)
+          return {
+            error: "too-many-hostnames",
+            detail: `at most ${CHAT_IMPORT_MAX} at a time; use the import box for more`
+          };
+        const result = importHostnames(
+          db,
+          inputs.map((hostname) => ({ hostname })),
+          "model",
+          now()
+        );
+        return importToolResult(result, inputs);
+      }
+    }),
+
+    start_sweep: tool({
+      description:
+        "Start a sweep that re-checks every hostname. Returns at once; the checks run in the background. Only when the user asks for a sweep.",
+      inputSchema: TOOL_INPUT_SCHEMAS.start_sweep,
+      execute: async () => {
+        const limited = consumeRate(db, "sweep-start", now());
+        if (!limited.allowed)
+          return startSweepToolResult({
+            status: "rate-limited",
+            retryAfterSeconds: limited.retryAfterSeconds
+          });
+        return startSweepToolResult(await deps.startSweep());
+      }
+    })
+  };
 }
 
 const NOT_FOUND = {
@@ -83,7 +161,7 @@ function findRow(db: Db, text: string) {
   return n.ok ? getLiveHostname(db, n.hostname) : null;
 }
 
-export function buildReadTools({ db, now }: ToolDeps) {
+function buildReadTools({ db, now }: ToolDeps) {
   return {
     list_hostnames: tool({
       description:
