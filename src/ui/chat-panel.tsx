@@ -25,6 +25,7 @@ import {
   XCircleIcon
 } from "@phosphor-icons/react";
 import { CHAT_MESSAGE_MAX_CHARS } from "../config/limits";
+import { messageTime } from "./format";
 import { SafeMarkdown } from "./safe-markdown";
 import { toolSummary } from "./tool-summary";
 
@@ -122,12 +123,36 @@ function ToolPartView({ part }: { part: UIMessage["parts"][number] }) {
   return null;
 }
 
+/** When the server stamped a message; nothing for an unstamped one. */
+function MessageTime({
+  metadata,
+  now,
+  alignEnd
+}: {
+  metadata: unknown;
+  now: number;
+  alignEnd: boolean;
+}) {
+  const time = messageTime(metadata, now);
+  if (time === null) return null;
+  return (
+    <div className={alignEnd ? "text-right" : "text-left"}>
+      <span className="text-xs text-kumo-subtle" title={time.title}>
+        {time.label}
+      </span>
+    </div>
+  );
+}
+
 export function ChatPanel({
   agent,
-  connected
+  connected,
+  now
 }: {
   agent: Agent;
   connected: boolean;
+  /** For each message's "5 min ago" (useNow). */
+  now: number;
 }) {
   const [input, setInput] = useState("");
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -269,6 +294,11 @@ export function ChatPanel({
 
                   return null;
                 })}
+                <MessageTime
+                  metadata={message.metadata}
+                  now={now}
+                  alignEnd={isUser}
+                />
               </div>
             );
           })}

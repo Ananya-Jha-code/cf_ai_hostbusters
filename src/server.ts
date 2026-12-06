@@ -122,7 +122,7 @@ export class SweepAgent extends AIChatAgent<Env, AgentState> {
     const sdkOnMessage = this.onMessage;
     this.onMessage = async (connection: Connection, message: WSMessage) => {
       if (typeof message !== "string") return sdkOnMessage(connection, message);
-      const decision = admitChatFrame(message, this.messages);
+      const decision = admitChatFrame(message, this.messages, Date.now());
       switch (decision.action) {
         case "pass":
           return sdkOnMessage(connection, message);
@@ -148,6 +148,17 @@ export class SweepAgent extends AIChatAgent<Env, AgentState> {
           return;
       }
     };
+  }
+
+  /**
+   * After a turn is saved, every connection gets the stored history. The
+   * SDK's own broadcast skips the sender, whose copy of its question lacks
+   * the server's time (src/ai/gate.ts), so the chat could not show it.
+   */
+  protected override onChatResponse(): void {
+    this.broadcast(
+      JSON.stringify({ type: WIRE.CHAT_MESSAGES, messages: this.messages })
+    );
   }
 
   /** Sends the stored chat history to one connection. */
@@ -468,9 +479,10 @@ export class SweepAgent extends AIChatAgent<Env, AgentState> {
    */
   async onChatMessage(_onFinish: unknown, options?: OnChatMessageOptions) {
     if (killSwitchOn(this.env.AI_KILL_SWITCH))
-      return fixedReply(KILL_SWITCH_REPLY);
+      return fixedReply(KILL_SWITCH_REPLY, Date.now());
     const turn = consumeChatTurn(this.db, Date.now());
-    if (!turn.allowed) return fixedReply(turnLimitReply(turn.retryAfterMs));
+    if (!turn.allowed)
+      return fixedReply(turnLimitReply(turn.retryAfterMs), Date.now());
 
     const result = streamText({
       model: this.chatModel(),
@@ -489,7 +501,11 @@ export class SweepAgent extends AIChatAgent<Env, AgentState> {
       abortSignal: options?.abortSignal
     });
 
-    return result.toUIMessageStreamResponse();
+    return result.toUIMessageStreamResponse({
+      // The answer's time, shown in the chat so an old answer reads as old.
+      messageMetadata: ({ part }) =>
+        part.type === "start" ? { created_at: Date.now() } : undefined
+    });
   }
 }
 

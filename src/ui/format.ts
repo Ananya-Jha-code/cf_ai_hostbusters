@@ -117,6 +117,21 @@ export function relativeTime(at: number | null, now: number): string {
   return `${d} day${d === 1 ? "" : "s"} ago`;
 }
 
+/**
+ * A chat message's time from the server's `created_at` stamp (src/ai/gate.ts,
+ * src/server.ts), so an old answer next to newer data reads as old. Null
+ * for a message without a usable stamp.
+ */
+export function messageTime(
+  metadata: unknown,
+  now: number
+): { label: string; title: string } | null {
+  if (typeof metadata !== "object" || metadata === null) return null;
+  const at = (metadata as { created_at?: unknown }).created_at;
+  if (typeof at !== "number" || !Number.isFinite(at)) return null;
+  return { label: relativeTime(at, now), title: new Date(at).toLocaleString() };
+}
+
 export function sweepLine(sweep: AgentSweep | null): string {
   if (sweep === null) return "No sweep yet";
   if (sweep.status === "halted")

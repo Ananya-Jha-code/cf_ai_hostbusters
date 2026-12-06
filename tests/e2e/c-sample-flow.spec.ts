@@ -145,6 +145,10 @@ test("sample flow: sweep, table, drawer, settings, import, chat", async ({
       )
       .toBe(true);
     await expect(box).toBeEnabled({ timeout: 30_000 });
+    // Every message shows when the server stamped it.
+    await expect(page.locator("main > aside span[title]")).toHaveCount(
+      2 * (i + 1)
+    );
     await shot(`chat-${i + 1}`);
     const stored = await storedMessages(page, visitorId);
     writeJson(path.join(outDir, `chat-${i + 1}.json`), {

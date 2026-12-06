@@ -217,7 +217,7 @@ function Workspace({ api, visitorId }: { api: Api; visitorId: string }) {
           />
         </section>
         <aside className="min-h-[32rem] lg:min-h-0 border-t lg:border-t-0 lg:border-l border-kumo-line">
-          <ChatPanel agent={agent} connected={connected} />
+          <ChatPanel agent={agent} connected={connected} now={now} />
         </aside>
       </main>
 

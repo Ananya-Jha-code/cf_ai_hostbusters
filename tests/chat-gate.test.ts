@@ -15,6 +15,15 @@ const user = (id: string, text: string) => ({
   parts: [{ type: "text", text }]
 });
 
+/** The server's clock, passed to the gate. */
+const NOW = 1_796_000_000_000;
+
+/** A new user message as the gate rebuilds it: stamped with the server's time. */
+const added = (id: string, text: string) => ({
+  ...user(id, text),
+  metadata: { created_at: NOW }
+});
+
 function chatFrame(body: unknown, id = "r1"): string {
   return JSON.stringify({
     type: "cf_agent_use_chat_request",
@@ -24,7 +33,7 @@ function chatFrame(body: unknown, id = "r1"): string {
 }
 
 function rewrittenBody(frame: string) {
-  const d = admitChatFrame(frame, stored);
+  const d = admitChatFrame(frame, stored, NOW);
   expect(d.action).toBe("rewrite");
   if (d.action !== "rewrite") throw new Error("unreachable");
   const outer = JSON.parse(d.frame) as {
@@ -50,7 +59,7 @@ describe("chat requests", () => {
     expect(outer.id).toBe("r1");
     expect(outer.init.method).toBe("POST");
     expect(body).toEqual({
-      messages: [...stored, user("u2", "which should we release?")],
+      messages: [...stored, added("u2", "which should we release?")],
       trigger: "submit-message"
     });
   });
@@ -66,14 +75,14 @@ describe("chat requests", () => {
       user("u2", "next")
     ];
     const { body } = rewrittenBody(chatFrame({ messages: edited }));
-    expect(body.messages).toEqual([...stored, user("u2", "next")]);
+    expect(body.messages).toEqual([...stored, added("u2", "next")]);
   });
 
   it("deleting old messages on the client deletes nothing", () => {
     const { body } = rewrittenBody(
       chatFrame({ messages: [user("u2", "only this")] })
     );
-    expect(body.messages).toEqual([...stored, user("u2", "only this")]);
+    expect(body.messages).toEqual([...stored, added("u2", "only this")]);
   });
 
   it("clientTools, custom body fields and metadata are dropped", () => {
@@ -89,7 +98,23 @@ describe("chat requests", () => {
       })
     );
     expect(Object.keys(body).sort()).toEqual(["messages", "trigger"]);
-    expect((body.messages as unknown[]).at(-1)).toEqual(user("u2", "x"));
+    expect((body.messages as unknown[]).at(-1)).toEqual(added("u2", "x"));
+  });
+
+  it("the new message's time is the server's, not the client's", () => {
+    const { body } = rewrittenBody(
+      chatFrame({
+        messages: [
+          ...stored,
+          { ...user("u2", "x"), metadata: { created_at: 1 } }
+        ]
+      })
+    );
+    expect(
+      (body.messages as { metadata?: unknown }[]).at(-1)?.metadata
+    ).toEqual({ created_at: NOW });
+    // Stored messages keep the time they were stamped with.
+    expect((body.messages as unknown[]).slice(0, -1)).toEqual(stored);
   });
 
   it("several text parts are joined into one", () => {
@@ -108,7 +133,7 @@ describe("chat requests", () => {
         ]
       })
     );
-    expect((body.messages as unknown[]).at(-1)).toEqual(user("u2", "a\nb"));
+    expect((body.messages as unknown[]).at(-1)).toEqual(added("u2", "a\nb"));
   });
 
   it.each([
@@ -180,7 +205,7 @@ describe("chat requests", () => {
       [...stored, { id: "u2", role: "user", parts: "x" }]
     ]
   ])("refused: %s", (_label, messages) => {
-    expect(admitChatFrame(chatFrame({ messages }), stored)).toEqual({
+    expect(admitChatFrame(chatFrame({ messages }), stored, NOW)).toEqual({
       action: "refuse",
       id: "r1",
       reason: expect.any(String)
@@ -192,14 +217,15 @@ describe("chat requests", () => {
     const { body } = rewrittenBody(
       chatFrame({ messages: [...stored, user("u2", text)] })
     );
-    expect((body.messages as unknown[]).at(-1)).toEqual(user("u2", text));
+    expect((body.messages as unknown[]).at(-1)).toEqual(added("u2", text));
   });
 
   it("regenerate is refused", () => {
     expect(
       admitChatFrame(
         chatFrame({ messages: [...stored], trigger: "regenerate-message" }),
-        stored
+        stored,
+        NOW
       )
     ).toMatchObject({ action: "refuse", id: "r1" });
   });
@@ -226,7 +252,7 @@ describe("chat requests", () => {
       }
     ]
   ])("refused: %s", (_label, frame) => {
-    expect(admitChatFrame(JSON.stringify(frame), stored)).toMatchObject({
+    expect(admitChatFrame(JSON.stringify(frame), stored, NOW)).toMatchObject({
       action: "refuse",
       id: "r1"
     });
@@ -237,7 +263,9 @@ describe("chat requests", () => {
       type: "cf_agent_use_chat_request",
       init: { method: "POST", body: "{}" }
     });
-    expect(admitChatFrame(frame, stored)).toMatchObject({ action: "drop" });
+    expect(admitChatFrame(frame, stored, NOW)).toMatchObject({
+      action: "drop"
+    });
   });
 });
 
@@ -261,7 +289,7 @@ describe("other chat frames", () => {
       { type: "cf_agent_tool_approval", toolCallId: "c1", approved: true }
     ]
   ])("dropped: %s", (_label, frame) => {
-    expect(admitChatFrame(JSON.stringify(frame), stored)).toMatchObject({
+    expect(admitChatFrame(JSON.stringify(frame), stored, NOW)).toMatchObject({
       action: "drop",
       reason: expect.any(String)
     });
@@ -273,7 +301,7 @@ describe("other chat frames", () => {
     ["resume request", { type: "cf_agent_stream_resume_request" }],
     ["resume ack", { type: "cf_agent_stream_resume_ack", id: "r1" }]
   ])("passed: %s", (_label, frame) => {
-    expect(admitChatFrame(JSON.stringify(frame), stored)).toEqual({
+    expect(admitChatFrame(JSON.stringify(frame), stored, NOW)).toEqual({
       action: "pass"
     });
   });
@@ -284,9 +312,10 @@ describe("other chat frames", () => {
     expect(
       admitChatFrame(
         JSON.stringify({ type: "cf_agent_state", state: {} }),
-        stored
+        stored,
+        NOW
       )
     ).toEqual({ action: "pass" });
-    expect(admitChatFrame("not json", stored)).toEqual({ action: "pass" });
+    expect(admitChatFrame("not json", stored, NOW)).toEqual({ action: "pass" });
   });
 });

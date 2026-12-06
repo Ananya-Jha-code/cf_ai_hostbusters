@@ -20,10 +20,12 @@ export function turnLimitReply(retryAfterMs: number): string {
   return `Chat limit reached (${hour.max} messages an hour, ${day.max} a day). Try again in ${wait(retryAfterMs)}. Sweeps, the hostname table and the REST API still work.`;
 }
 
-/** A complete UI message stream with one text part. */
-export function fixedReply(text: string): Response {
+/** A complete UI message stream with one text part, stamped with 
+ow. */
+export function fixedReply(text: string, now: number): Response {
   const stream = createUIMessageStream({
     execute: ({ writer }) => {
+      writer.write({ type: "start", messageMetadata: { created_at: now } });
       writer.write({ type: "text-start", id: "fixed" });
       writer.write({ type: "text-delta", id: "fixed", delta: text });
       writer.write({ type: "text-end", id: "fixed" });

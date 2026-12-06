@@ -82,6 +82,11 @@ describe("AI_KILL_SWITCH", () => {
     expect(off.some((f) => f.error === true)).toBe(false);
     expect(model.doStreamCalls).toHaveLength(0);
     expect(await turnCount(client)).toBe(0);
+    // The fixed reply is stamped like a model answer.
+    const [, reply] = (await client.storedMessages()) as {
+      metadata?: { created_at?: unknown };
+    }[];
+    expect(typeof reply.metadata?.created_at).toBe("number");
 
     await setKillSwitch(client, "false");
     expect(streamedText(await send(client, "r2", "hello again"))).toBe(

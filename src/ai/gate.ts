@@ -7,6 +7,7 @@
 // - a chat request is rebuilt as the stored history plus exactly one new
 //   user message, text only and capped; nothing else from the browser
 //   (client tools, custom body fields, metadata, regenerate) gets through;
+//   the new message is stamped with the server's time (shown in the chat);
 // - a client history write, tool result or tool approval is dropped:
 //   HostBusters has no client tools and no tool that needs approval;
 // - clear, cancel and stream resume pass, as do frames the chat protocol
@@ -52,6 +53,8 @@ type NewUserMessage = {
   id: string;
   role: "user";
   parts: [{ type: "text"; text: string }];
+  /** Server time, ms since the epoch. The client's metadata is never kept. */
+  metadata: { created_at: number };
 };
 
 function isRecord(v: unknown): v is Record<string, unknown> {
@@ -64,7 +67,8 @@ function isRecord(v: unknown): v is Record<string, unknown> {
  */
 function newUserMessage(
   messages: unknown[],
-  stored: readonly StoredMessage[]
+  stored: readonly StoredMessage[],
+  now: number
 ): NewUserMessage | string {
   const storedIds = new Set(stored.map((m) => m.id));
   const fresh = messages.filter(
@@ -91,12 +95,18 @@ function newUserMessage(
   if (text.trim().length === 0) return "the message is empty";
   if (text.length > CHAT_MESSAGE_MAX_CHARS)
     return `a message is at most ${CHAT_MESSAGE_MAX_CHARS} characters`;
-  return { id: m.id, role: "user", parts: [{ type: "text", text }] };
+  return {
+    id: m.id,
+    role: "user",
+    parts: [{ type: "text", text }],
+    metadata: { created_at: now }
+  };
 }
 
 function gateChatRequest(
   frame: Record<string, unknown>,
-  stored: readonly StoredMessage[]
+  stored: readonly StoredMessage[],
+  now: number
 ): GateDecision {
   const id = frame.id;
   if (
@@ -125,7 +135,7 @@ function gateChatRequest(
   if (body.trigger !== undefined && body.trigger !== "submit-message")
     return refuse("only new messages are accepted");
 
-  const added = newUserMessage(body.messages, stored);
+  const added = newUserMessage(body.messages, stored, now);
   if (typeof added === "string") return refuse(added);
 
   return {
@@ -146,7 +156,8 @@ function gateChatRequest(
 
 export function admitChatFrame(
   raw: string,
-  stored: readonly StoredMessage[]
+  stored: readonly StoredMessage[],
+  now: number
 ): GateDecision {
   let frame: unknown;
   try {
@@ -157,7 +168,7 @@ export function admitChatFrame(
   if (!isRecord(frame)) return { action: "pass" };
   switch (frame.type) {
     case WIRE.USE_CHAT_REQUEST:
-      return gateChatRequest(frame, stored);
+      return gateChatRequest(frame, stored, now);
     case WIRE.CHAT_MESSAGES:
       return {
         action: "drop",

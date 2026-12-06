@@ -3,6 +3,7 @@ import { describe, expect, it, vi } from "vitest";
 import { StateSchema } from "../src/core/schemas";
 import {
   allHostnames,
+  messageTime,
   relativeTime,
   sortHostnames,
   STATE_INFO,
@@ -130,5 +131,25 @@ describe("allHostnames", () => {
     });
     await allHostnames(list);
     expect(list).toHaveBeenCalledTimes(5);
+  });
+});
+
+describe("messageTime", () => {
+  it("a stamped message: how long ago, and the full time for the tooltip", () => {
+    const at = NOW - 5 * MIN;
+    expect(messageTime({ created_at: at }, NOW)).toEqual({
+      label: "5 min ago",
+      title: new Date(at).toLocaleString()
+    });
+  });
+
+  it.each([
+    ["no metadata", undefined],
+    ["no time", {}],
+    ["a time that is not a number", { created_at: "yesterday" }],
+    ["a time that is not finite", { created_at: Number.NaN }],
+    ["metadata that is not an object", "x"]
+  ])("nothing for %s", (_label, metadata) => {
+    expect(messageTime(metadata, NOW)).toBeNull();
   });
 });
