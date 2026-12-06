@@ -5,6 +5,8 @@
   "compatibility_date": "2026-06-11",
   "compatibility_flags": ["nodejs_compat"],
   "ai": { "binding": "AI", "remote": true },
+  // DESIGN §17: "true" turns off every model call; sweeps and REST keep working.
+  "vars": { "AI_KILL_SWITCH": "false" },
   "assets": {
     "directory": "./public",
     "not_found_handling": "single-page-application",

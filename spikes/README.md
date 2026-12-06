@@ -142,6 +142,8 @@ The model re-ran the previous turn's tool call from history. No call in this tur
 3. Llama 3.3 calls tools on general questions. No-tool examples in the system prompt are required, and the eval measures "tool calls on no-tool prompts" (DESIGN §15 rule 4, §19).
 4. History replay drives tool calls on unrelated prompts. In row 3 the model repeated the previous turn's `calculate` call four times on a prompt that needed no tool. This is a reason to prune old tool calls from history, which DESIGN §15 already does. In this run the starter's setting `toolCalls: "before-last-2-messages"` still kept the previous turn's tool calls: at row 3 the last two messages are the row 2 assistant turn and the new prompt. That is an inference from the setting, not something measured.
 
+   **Correction (Milestone 3 step 3, measured with a scripted model in workerd):** the inference was wrong. `convertToModelMessages` splits a tool-using assistant turn into a tool-call message, a tool-result message and a closing text message, so at the next prompt `before-last-2-messages` had already removed the previous turn's tool calls, both when that turn ended with an answer and when it ended on a tool result; only an empty assistant message (`"content": []`) was left. So in row 3 the model re-ran `calculate` from the earlier turn's text ("what is 100 times 2", "200"), not from its tool calls. Pruning cannot prevent that; the no-tool examples in the system prompt (DESIGN §15 rule 4) are the remedy. `pruneHistory` replaces `pruneMessages` and also drops the empty message (`tests/integration/chat-limits.test.ts`).
+
 ### Not yet done
 
 - A scripted, repeatable run with saved transcripts. The starter's demo tools are left unchanged for now.

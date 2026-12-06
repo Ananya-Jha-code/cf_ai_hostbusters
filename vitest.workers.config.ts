@@ -19,7 +19,8 @@ export default defineConfig({
         compatibilityFlags: ["nodejs_compat"],
         // A fixed test value; never read from .dev.vars.
         bindings: {
-          COOKIE_SECRET: "test-cookie-secret-0123456789abcdef0123456789"
+          COOKIE_SECRET: "test-cookie-secret-0123456789abcdef0123456789",
+          AI_KILL_SWITCH: "false"
         },
         durableObjects: {
           SweepAgent: { className: "SweepAgent", useSQLite: true }

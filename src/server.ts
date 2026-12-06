@@ -11,7 +11,6 @@ import { AIChatAgent, type OnChatMessageOptions } from "@cloudflare/ai-chat";
 import {
   convertToModelMessages,
   isStepCount,
-  pruneMessages,
   streamText,
   tool,
   type LanguageModel
@@ -55,7 +54,13 @@ import {
   runningSweepId,
   type SweepView
 } from "./agent/sweeps";
+import { consumeChatTurn } from "./agent/chat-turns";
+import { pruneHistory } from "./ai/history";
+import { killSwitchOn } from "./ai/kill-switch";
+import { fixedReply, KILL_SWITCH_REPLY, turnLimitReply } from "./ai/replies";
 import {
+  CHAT_MAX_OUTPUT_TOKENS,
+  CHAT_MAX_STEPS,
   CHAT_MODEL_ID,
   DAILY_SWEEP_CRON,
   RECONCILE_DELAY_MS
@@ -414,7 +419,18 @@ export class SweepAgent extends AIChatAgent<Env> {
     return ai(CHAT_MODEL_ID, { sessionAffinity: this.sessionAffinity });
   }
 
+  /**
+   * One chat turn (§15, §17). The gate has already reduced the request to
+   * stored history plus one new user message. Order: the kill switch (no
+   * model call, no turn counted), the turn limits (a refused turn is not
+   * counted), then the model on pruned history with a step limit.
+   */
   async onChatMessage(_onFinish: unknown, options?: OnChatMessageOptions) {
+    if (killSwitchOn(this.env.AI_KILL_SWITCH))
+      return fixedReply(KILL_SWITCH_REPLY);
+    const turn = consumeChatTurn(this.db, Date.now());
+    if (!turn.allowed) return fixedReply(turnLimitReply(turn.retryAfterMs));
+
     const result = streamText({
       model: this.chatModel(),
       instructions: `You are a helpful assistant that can understand images. You can check the weather, get the user's timezone, run calculations, and schedule tasks. When users share images, describe what you see and answer questions about them.
@@ -422,12 +438,9 @@ export class SweepAgent extends AIChatAgent<Env> {
 ${getSchedulePrompt({ date: new Date() })}
 
 If the user asks to schedule a task, use the schedule tool to schedule the task.`,
-      // Prune old tool calls and reasoning to save tokens on long conversations
-      messages: pruneMessages({
-        messages: await convertToModelMessages(this.messages),
-        toolCalls: "before-last-2-messages",
-        reasoning: "before-last-message"
-      }),
+      // §15: earlier turns as text only, within the history budget.
+      messages: await convertToModelMessages(pruneHistory(this.messages)),
+      maxOutputTokens: CHAT_MAX_OUTPUT_TOKENS,
       tools: {
         // Server-side tool: runs automatically on the server
         getWeather: tool({
@@ -539,7 +552,8 @@ If the user asks to schedule a task, use the schedule tool to schedule the task.
           }
         })
       },
-      stopWhen: isStepCount(20),
+      // §15: a malformed or unknown tool call is a step too.
+      stopWhen: isStepCount(CHAT_MAX_STEPS),
       abortSignal: options?.abortSignal
     });
 

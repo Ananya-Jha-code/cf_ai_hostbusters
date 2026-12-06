@@ -70,6 +70,22 @@ export const CHAT_MODEL_ID = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
 export const CHAT_MESSAGE_MAX_CHARS = 2000;
 /** Message and request ids from the browser. */
 export const CHAT_MESSAGE_ID_MAX_CHARS = 128;
+/**
+ * Budget for one turn, at roughly 4 characters a token: system prompt and
+ * tool definitions about 3,000 tokens, history at most 12,000 characters
+ * (3,000 tokens), up to 4 tool results of at most 6,000 characters each
+ * (6,000 tokens), and the answer. About 13,000 of the 24,000.
+ */
+export const CHAT_HISTORY_MAX_MESSAGES = 20;
+export const CHAT_HISTORY_MAX_CHARS = 12_000;
+/** Model calls in one turn: each tool round trip is one, so 4 tool calls and an answer. */
+export const CHAT_MAX_STEPS = 5;
+export const CHAT_MAX_OUTPUT_TOKENS = 1024;
+/** §17: chat turns per visitor, every window applies. */
+export const CHAT_TURN_LIMITS = [
+  { max: 20, windowMs: 1 * HOUR },
+  { max: 100, windowMs: 24 * HOUR }
+] as const;
 
 // §17: rate limits per visitor, so the Worker is not a DNS scanner.
 export const RATE_LIMIT_CHECK_REQUESTS = {
