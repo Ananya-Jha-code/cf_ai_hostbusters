@@ -166,6 +166,19 @@ describe("list_hostnames result", () => {
   });
 });
 
+describe("sample rows are marked as examples", () => {
+  const sample = row({ customerRef: "sample-captive" });
+  it("in list_hostnames", () => {
+    const r = listHostnamesResult([sample, row({ id: 2 })], 2, NOW);
+    expect(r.items[0]).toMatchObject({ example: true });
+    expect(r.items[1]).not.toHaveProperty("example");
+  });
+  it("in get_hostname", () => {
+    expect(hostnameResult(sample, null, NOW)).toMatchObject({ example: true });
+    expect(hostnameResult(row(), null, NOW)).not.toHaveProperty("example");
+  });
+});
+
 describe("get_hostname result", () => {
   it("the decisive finding first, with its meaning; the others as supporting codes", () => {
     const c = check({}, [

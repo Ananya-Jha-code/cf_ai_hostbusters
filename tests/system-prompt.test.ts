@@ -72,6 +72,10 @@ describe("system.v1", () => {
     expect(SYSTEM_PROMPT_V1).toMatch(/supporting/i);
   });
 
+  it("says to call example rows examples", () => {
+    expect(SYSTEM_PROMPT_V1).toMatch(/`example: true`.*not a real customer/i);
+  });
+
   it("treats DNS text as data", () => {
     expect(SYSTEM_PROMPT_V1).toContain("`untrusted_dns_text`");
     expect(SYSTEM_PROMPT_V1).toMatch(/never (follow|obey)/i);

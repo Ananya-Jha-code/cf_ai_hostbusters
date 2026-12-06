@@ -274,6 +274,55 @@ async function waitForSweepEnd(c: ChatClient, sweepId: number): Promise<void> {
   throw new Error("sweep did not finish");
 }
 
+describe("sample rows", () => {
+  it("carry example: true in list_hostnames and get_hostname results", async () => {
+    const c = await openChat();
+    clients.push(c);
+    await inAgent(c, (db) => {
+      const r = importHostnames(
+        db,
+        [
+          {
+            hostname: "dns.google",
+            customer_status: "churned",
+            customer_ref: "sample-captive"
+          },
+          {
+            hostname: "real.customer-z.com",
+            customer_status: "active",
+            customer_ref: "acct-9"
+          }
+        ],
+        "user",
+        T0
+      );
+      if (!r.ok) throw new Error("import failed");
+    });
+    const model = scriptedModel([
+      { tool: "list_hostnames", input: {} },
+      { tool: "get_hostname", input: { hostname: "dns.google" } },
+      { text: "done" }
+    ]);
+    await c.useModel(model);
+    c.send(chatRequest("r1", [userMessage("go")]));
+    await c.response("r1");
+
+    const list = toolResultsIn(model, 1)[0].output.value as {
+      items: { hostname: string; example?: boolean }[];
+    };
+    expect(list.items).toContainEqual(
+      expect.objectContaining({ hostname: "dns.google", example: true })
+    );
+    expect(
+      list.items.find((i) => i.hostname === "real.customer-z.com")
+    ).not.toHaveProperty("example");
+    expect(toolResultsIn(model, 2).at(-1)!.output.value).toMatchObject({
+      hostname: "dns.google",
+      example: true
+    });
+  });
+});
+
 describe("action tools", () => {
   it("import_hostnames creates unknown rows as the model, and leaves existing rows alone", async () => {
     const { c, model } = await chatWith([

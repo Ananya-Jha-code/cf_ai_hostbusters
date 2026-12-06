@@ -20,8 +20,17 @@ import {
   type FindingCode
 } from "../core/findings";
 import { sanitizeDnsText } from "../core/sanitize";
+import { isSampleRef } from "../seed/sample";
 
 const DAY_MS = 86_400_000;
+
+/**
+ * Sample rows (src/seed/sample.ts) are public sites used as examples.
+ * Marked only when true, to save tokens; system.v1 says to call them
+ * examples.
+ */
+const exampleMark = (row: HostnameRow) =>
+  isSampleRef(row.customerRef) ? { example: true as const } : {};
 
 export type Untrusted = { untrusted_dns_text: string };
 
@@ -61,7 +70,8 @@ export function listHostnamesResult(
     hostname: r.hostname,
     state: r.state,
     customer_status: r.customerStatus,
-    days_not_routing: daysNotRouting(r, now)
+    days_not_routing: daysNotRouting(r, now),
+    ...exampleMark(r)
   }));
   const result = {
     total,
@@ -163,6 +173,7 @@ export function hostnameResult(
 ) {
   return {
     hostname: row.hostname,
+    ...exampleMark(row),
     state: row.state,
     customer_status: row.customerStatus,
     routes_to_us: row.routesToUs,
