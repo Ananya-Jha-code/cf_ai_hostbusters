@@ -74,9 +74,26 @@ describe("signed visitor cookie", () => {
 
   it("a flipped signature bit fails", async () => {
     const value = await signVisitor(SECRET, newVisitorId());
-    const last = value.at(-1) === "A" ? "B" : "A";
+    const [v, id, sig] = value.split(".");
+    // The first character carries 6 bits of the signature.
+    const flipped = (sig[0] === "A" ? "B" : "A") + sig.slice(1);
     expect(
-      await verifyVisitorCookie(SECRET, value.slice(0, -1) + last)
+      await verifyVisitorCookie(SECRET, `${v}.${id}.${flipped}`)
+    ).toBeNull();
+  });
+
+  // The 43rd character's 2 low bits are unused: "A" and "B" there decode to
+  // the same bytes. Only the canonical spelling is accepted.
+  it("refuses a non-canonical spelling of a valid signature", async () => {
+    const id = newVisitorId();
+    const value = await signVisitor(SECRET, id);
+    const alphabet =
+      "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    const last = alphabet.indexOf(value.at(-1)!);
+    const twin = alphabet[last ^ 1];
+    expect(await verifyVisitorCookie(SECRET, value)).toBe(id);
+    expect(
+      await verifyVisitorCookie(SECRET, value.slice(0, -1) + twin)
     ).toBeNull();
   });
 

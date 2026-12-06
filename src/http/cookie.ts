@@ -53,6 +53,9 @@ export async function verifyVisitorCookie(
     return null;
   const bytes = fromBase64url(sig);
   if (bytes === null || bytes.length !== 32) return null;
+  // Only the canonical encoding: the last of 43 characters has 2 unused
+  // bits, so other spellings would decode to the same signature.
+  if (toBase64url(bytes) !== sig) return null;
   const valid = await crypto.subtle.verify(
     "HMAC",
     key,

@@ -20,7 +20,24 @@ import {
 import { storageDb } from "./agent/db";
 import { getHostname, getSettings, bumpGeneration } from "./agent/repo";
 import { migrate } from "./agent/schema";
-import { handleEdge, type EdgeDeps } from "./http/edge";
+import {
+  checksApi,
+  consumeRateLimit,
+  eventsApi,
+  getHostnameApi,
+  getSettingsApi,
+  getSweepApi,
+  importApi,
+  jsonReply,
+  listApi,
+  patchHostnameApi,
+  problemReply,
+  putSettingsApi,
+  type ApiCall,
+  type ApiReply
+} from "./agent/api";
+import { createApiHandlers } from "./http/api";
+import { handleEdge } from "./http/edge";
 import {
   createSweep,
   getSweep,
@@ -72,6 +89,80 @@ export class SweepAgent extends AIChatAgent<Env> {
     source: Connection | "server"
   ): void {
     if (source !== "server") throw new Error("state is read-only for clients");
+  }
+
+  // ---- REST API v1 (DESIGN §11). The Worker's only way in for REST.
+
+  async handleApi(call: ApiCall): Promise<ApiReply> {
+    const db = this.db;
+    const now = Date.now();
+    switch (call.route) {
+      case "settings.get":
+        return getSettingsApi(db, call.ifNoneMatch);
+      case "settings.put":
+        return putSettingsApi(db, call.ifMatch, call.body, now);
+      case "hostnames.import":
+        return importApi(db, call.body, now);
+      case "hostnames.list":
+        return listApi(db, call);
+      case "hostnames.get":
+        return getHostnameApi(db, call.id, call.ifNoneMatch);
+      case "hostnames.patch":
+        return patchHostnameApi(db, call.id, call.ifMatch, call.body, now);
+      case "hostnames.checks":
+        return checksApi(db, call);
+      case "hostnames.events":
+        return eventsApi(db, call);
+      case "hostnames.check": {
+        const limited = consumeRateLimit(db, "check-request", now);
+        if (limited !== null) return limited;
+        const r = await this.requestCheck(call.id);
+        switch (r.status) {
+          case "not-found":
+            return problemReply(404, "not-found");
+          case "not-checkable":
+            return problemReply(
+              409,
+              "conflict",
+              "a release is in progress or the hostname is released",
+              { reason: "not-checkable" }
+            );
+          case "no-settings":
+            return problemReply(409, "conflict", "save settings first", {
+              reason: "no-settings"
+            });
+          default:
+            return jsonReply(
+              { status: r.status, generation: r.generation },
+              undefined,
+              202
+            );
+        }
+      }
+      case "sweeps.start": {
+        const limited = consumeRateLimit(db, "sweep-start", now);
+        if (limited !== null) return limited;
+        const r = await this.startSweep("user");
+        if (r.status === "no-settings") {
+          return problemReply(409, "conflict", "save settings first", {
+            reason: "no-settings"
+          });
+        }
+        if (r.status === "already-running") {
+          return problemReply(409, "conflict", "a sweep is running", {
+            reason: "sweep-running",
+            sweep_id: r.sweepId
+          });
+        }
+        return jsonReply(
+          { sweep_id: r.sweepId, total: r.total },
+          undefined,
+          202
+        );
+      }
+      case "sweeps.get":
+        return getSweepApi(db, call.id);
+    }
   }
 
   private get db() {
@@ -408,18 +499,13 @@ If the user asks to schedule a task, use the schedule tool to schedule the task.
   }
 }
 
-/** The REST handlers (Milestone 2 step 10). */
-export function apiHandlers(_env: Env): EdgeDeps["handlers"] {
-  return {};
-}
-
 export default {
   // DESIGN §9, §11: every request that reaches the Worker goes through the
   // edge pipeline, which derives the agent name from the signed cookie.
   async fetch(request: Request, env: Env) {
     return handleEdge(request, env, {
       routeAgent: (r) => routeAgentRequest(r, env),
-      handlers: apiHandlers(env)
+      handlers: createApiHandlers(env)
     });
   }
 } satisfies ExportedHandler<Env>;

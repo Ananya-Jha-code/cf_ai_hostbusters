@@ -343,3 +343,30 @@ function summarize(db: Db, sweepId: number): SweepCounts {
   );
   return summarizeSweep(done);
 }
+
+/**
+ * Finishes a running sweep now: every item not yet done is skipped. Used
+ * when settings change (§11): the generation bump rejects the checks of
+ * items in flight, so they would otherwise never finish. Joins the
+ * caller's transaction.
+ */
+export function closeSweepWithin(db: Db, sweepId: number, now: number): void {
+  db.exec(
+    `UPDATE sweep_items SET done_at = ?, outcome = 'skipped', started_at = COALESCE(started_at, ?)
+      WHERE sweep_id = ? AND done_at IS NULL`,
+    now,
+    now,
+    sweepId
+  );
+  const done = db.exec<{ n: number }>(
+    "SELECT COUNT(*) AS n FROM sweep_items WHERE sweep_id = ? AND done_at IS NOT NULL",
+    sweepId
+  )[0].n;
+  db.exec(
+    "UPDATE sweeps SET finished_at = ?, checked = ?, by_class_json = ? WHERE id = ? AND finished_at IS NULL",
+    now,
+    done,
+    JSON.stringify(summarize(db, sweepId)),
+    sweepId
+  );
+}

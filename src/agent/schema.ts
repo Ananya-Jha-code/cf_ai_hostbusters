@@ -139,6 +139,15 @@ const MIGRATIONS: readonly (readonly string[])[] = [
   // on which check satisfied it (§14 Sweeps).
   [
     `ALTER TABLE sweep_items ADD COLUMN class TEXT CHECK (class IN (${CLASSES}))`
+  ],
+  // 4: per-visitor rate limits (§17): one row per counted request.
+  [
+    `CREATE TABLE rate_events (
+      id INTEGER PRIMARY KEY,
+      kind TEXT NOT NULL CHECK (kind IN ('check-request', 'sweep-start')),
+      at INTEGER NOT NULL
+    )`,
+    `CREATE INDEX rate_events_kind_at ON rate_events (kind, at)`
   ]
 ];
 

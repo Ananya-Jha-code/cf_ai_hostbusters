@@ -50,7 +50,7 @@ export type ParseResult =
   | { ok: true; rows: ParsedRow[] }
   | { ok: false; error: "not-a-list" | "too-many-rows" };
 
-const CustomerRef = z
+export const CustomerRef = z
   .string()
   .max(CUSTOMER_REF_MAX_CHARS)
   .refine(
