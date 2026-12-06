@@ -1,5 +1,5 @@
 import { createAI } from "agents/models/ai-sdk";
-import { routeAgentRequest, type Schedule } from "agents";
+import { routeAgentRequest, type Connection, type Schedule } from "agents";
 import { getSchedulePrompt, scheduleSchema } from "agents/schedule";
 import { AIChatAgent, type OnChatMessageOptions } from "@cloudflare/ai-chat";
 import {
@@ -20,6 +20,7 @@ import {
 import { storageDb } from "./agent/db";
 import { getHostname, getSettings, bumpGeneration } from "./agent/repo";
 import { migrate } from "./agent/schema";
+import { handleEdge, type EdgeDeps } from "./http/edge";
 import {
   createSweep,
   getSweep,
@@ -60,6 +61,17 @@ export class SweepAgent extends AIChatAgent<Env> {
     // `ctx` is used here: `this` does not exist before super().
     migrate(storageDb(ctx.storage));
     super(ctx, env);
+  }
+
+  /**
+   * §17: agent state is written by the server only. The SDK lets a client
+   * push state over the WebSocket unless this hook refuses it.
+   */
+  validateStateChange(
+    _nextState: unknown,
+    source: Connection | "server"
+  ): void {
+    if (source !== "server") throw new Error("state is read-only for clients");
   }
 
   private get db() {
@@ -396,11 +408,18 @@ If the user asks to schedule a task, use the schedule tool to schedule the task.
   }
 }
 
+/** The REST handlers (Milestone 2 step 10). */
+export function apiHandlers(_env: Env): EdgeDeps["handlers"] {
+  return {};
+}
+
 export default {
+  // DESIGN §9, §11: every request that reaches the Worker goes through the
+  // edge pipeline, which derives the agent name from the signed cookie.
   async fetch(request: Request, env: Env) {
-    return (
-      (await routeAgentRequest(request, env)) ||
-      new Response("Not found", { status: 404 })
-    );
+    return handleEdge(request, env, {
+      routeAgent: (r) => routeAgentRequest(r, env),
+      handlers: apiHandlers(env)
+    });
   }
 } satisfies ExportedHandler<Env>;

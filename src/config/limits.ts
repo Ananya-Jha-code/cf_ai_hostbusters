@@ -14,6 +14,8 @@ export const MAX_APPROVAL_BATCH = 10;
 /** §11: rows in one POST /hostnames:import. */
 export const MAX_IMPORT_ROWS = 200;
 export const CUSTOMER_REF_MAX_CHARS = 128;
+/** §11: a request body; 200 import rows at full length are about 90 KB. */
+export const API_MAX_BODY_BYTES = 128 * 1024;
 
 // §12: the DoH client. No answer cache in M2 (§12 says why).
 export const DOH_TIMEOUT_MS = 3 * SECOND;

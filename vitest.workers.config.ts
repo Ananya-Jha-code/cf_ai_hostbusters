@@ -17,6 +17,10 @@ export default defineConfig({
       miniflare: {
         compatibilityDate: "2026-06-11",
         compatibilityFlags: ["nodejs_compat"],
+        // A fixed test value; never read from .dev.vars.
+        bindings: {
+          COOKIE_SECRET: "test-cookie-secret-0123456789abcdef0123456789"
+        },
         durableObjects: {
           SweepAgent: { className: "SweepAgent", useSQLite: true }
         },
