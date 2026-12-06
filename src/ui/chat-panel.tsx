@@ -26,6 +26,7 @@ import {
 } from "@phosphor-icons/react";
 import { CHAT_MESSAGE_MAX_CHARS } from "../config/limits";
 import { SafeMarkdown } from "./safe-markdown";
+import { toolSummary } from "./tool-summary";
 
 type Agent = Parameters<typeof useAgentChat>[0]["agent"];
 
@@ -60,15 +61,22 @@ function ToolPartView({ part }: { part: UIMessage["parts"][number] }) {
     return (
       <div className="flex justify-start">
         <Surface className="max-w-[85%] px-4 py-2.5 rounded-xl ring ring-kumo-line">
-          <div className="flex items-center gap-2 mb-1">
+          <div className="flex items-center gap-2">
             <GearIcon size={14} className="text-kumo-inactive" />
             <Text size="xs" variant="secondary" bold>
               {toolName}
             </Text>
-            <Badge variant="secondary">Done</Badge>
+            <Text size="xs" variant="secondary">
+              {toolSummary(toolName, part.input, part.output)}
+            </Text>
           </div>
-          <ToolIO label="Input" value={part.input} />
-          <ToolIO label="Output" value={part.output} />
+          <details className="mt-1">
+            <summary className="cursor-pointer text-xs text-kumo-subtle select-none">
+              Details
+            </summary>
+            <ToolIO label="Input" value={part.input} />
+            <ToolIO label="Output" value={part.output} />
+          </details>
         </Surface>
       </div>
     );
@@ -125,10 +133,11 @@ export function ChatPanel({
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
 
-  const { messages, sendMessage, clearHistory, stop, status } = useAgentChat({
-    agent,
-    experimental_throttle: 100
-  });
+  const { messages, sendMessage, clearHistory, stop, status, error } =
+    useAgentChat({
+      agent,
+      experimental_throttle: 100
+    });
 
   const isStreaming = status === "streaming" || status === "submitted";
 
@@ -269,6 +278,14 @@ export function ChatPanel({
       </div>
 
       <div className="border-t border-kumo-line bg-kumo-base">
+        {/* A refused message (src/ai/gate.ts) or a failed turn arrives as an error. */}
+        {error && !isStreaming && (
+          <div className="px-4 pt-3">
+            <Text size="xs" variant="secondary">
+              {error.message || "The message could not be sent."}
+            </Text>
+          </div>
+        )}
         <form
           onSubmit={(e) => {
             e.preventDefault();
