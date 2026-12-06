@@ -1,6 +1,7 @@
 // import_hostnames and start_sweep (DESIGN §15): what the model sends and
 // what it gets back. Pure.
 import { describe, expect, it } from "vitest";
+import { ZWSP } from "./helpers/chars";
 import type { ImportResult } from "../src/agent/import";
 import {
   importToolResult,
@@ -96,10 +97,10 @@ describe("importToolResult", () => {
       ],
       counts: { created: 0, updated: 0, unchanged: 0, refused: 1 }
     };
-    const out = importToolResult(r, [`a​${"x".repeat(300)}`]) as {
+    const out = importToolResult(r, [`a${ZWSP}${"x".repeat(300)}`]) as {
       results: { input: string }[];
     };
-    expect(out.results[0].input).not.toContain("​");
+    expect(out.results[0].input).not.toContain(ZWSP);
     expect(out.results[0].input.length).toBeLessThanOrEqual(100);
   });
 

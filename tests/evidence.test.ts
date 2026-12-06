@@ -5,6 +5,7 @@
 // where spike A has them; inline JSON is synthetic and says so.
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
+import { RLO, ZWSP } from "./helpers/chars";
 import { routesToUs } from "../src/core/routes";
 import type { LookupResult } from "../src/dns/client";
 import { parseDohJson, RR } from "../src/dns/doh-json";
@@ -356,7 +357,7 @@ describe("collectEvidence: chains", () => {
   // §12: a refused target counts as elsewhere and never matches saas_target,
   // even though stripping the zero-width space would make the text equal it.
   it("a refused CNAME target ends the chain and is kept only as text", async () => {
-    const sneaky = `customers.saas​-provider.com.`;
+    const sneaky = `customers.saas${ZWSP}-provider.com.`;
     const answer = (type: number) =>
       doh(H, type, {
         answer: [
@@ -633,7 +634,11 @@ describe("collectEvidence: NS", () => {
   it("drops NS names normalizeName refuses", async () => {
     const { lookup } = lookups({
       ...chainAnswers([], ["4.236.95.112"]),
-      [`${DOMAIN} NS`]: ns(DOMAIN, "ns1.registrar-dns.net", "evil‮.dns.net")
+      [`${DOMAIN} NS`]: ns(
+        DOMAIN,
+        "ns1.registrar-dns.net",
+        `evil${RLO}.dns.net`
+      )
     });
     expect(
       evidence(await collectEvidence(H, { lookup })).ns.nameservers

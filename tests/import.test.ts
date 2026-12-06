@@ -2,6 +2,7 @@
 // tool (§15). Pure parsing: each row is accepted, normalized, or refused
 // with a reason; applying rows to SQLite is tested in workerd.
 import { describe, expect, it } from "vitest";
+import { RLO, ZWSP } from "./helpers/chars";
 import { parseImportRows } from "../src/agent/import";
 
 describe("parseImportRows: user", () => {
@@ -48,7 +49,7 @@ describe("parseImportRows: user", () => {
     ["104.16.132.229", "ip-literal"],
     ["shop.customer.test", "reserved-suffix"],
     ["co.uk", "public-suffix"],
-    ["shop​.customer-one.com", "invalid-characters"]
+    [`shop${ZWSP}.customer-one.com`, "invalid-characters"]
   ])("refuses hostname %j (%s)", (hostname, reason) => {
     const r = parseImportRows([{ hostname }], "user");
     expect(r.ok && r.rows[0]).toEqual({
@@ -75,7 +76,7 @@ describe("parseImportRows: user", () => {
     ],
     [
       "ref with a bidi override",
-      { hostname: "a.customer-one.com", customer_ref: "cus‮1" }
+      { hostname: "a.customer-one.com", customer_ref: `cus${RLO}1` }
     ]
   ])("refuses a row: %s", (_label, row) => {
     const r = parseImportRows([row], "user");

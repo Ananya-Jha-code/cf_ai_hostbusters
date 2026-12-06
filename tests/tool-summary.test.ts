@@ -2,11 +2,8 @@
 // output (src/ai/tool-results.ts shapes). Pure; anything unexpected falls
 // back to the tool name.
 import { describe, expect, it } from "vitest";
+import { RLO } from "./helpers/chars";
 import { toolSummary } from "../src/ui/tool-summary";
-
-// Built, not typed: the formatter turns backslash-u escapes into the
-// invisible character itself, which a reviewer cannot see.
-const RLO = String.fromCharCode(0x202e);
 
 describe("toolSummary", () => {
   it.each([

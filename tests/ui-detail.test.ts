@@ -2,6 +2,7 @@
 // apart from the rest, the DNS evidence as lines, and each check's changes
 // in words. DNS text is sanitized again before it is shown. Pure.
 import { describe, expect, it } from "vitest";
+import { RLO, ZWSP } from "./helpers/chars";
 import { changeLines, evidenceLines, splitFindings } from "../src/ui/detail";
 
 const f = (
@@ -34,7 +35,9 @@ describe("splitFindings", () => {
     expect(splitFindings([f("DNS_UNRESOLVABLE", false)]).decisive).toBeNull();
   });
   it("observed DNS text is cleaned", () => {
-    const r = splitFindings([f("CNAME_ELSEWHERE", true, "evil‮.example​.net")]);
+    const r = splitFindings([
+      f("CNAME_ELSEWHERE", true, `evil${RLO}.example${ZWSP}.net`)
+    ]);
     expect(r.decisive?.observed).toBe("evil.example.net");
   });
   it("anything that is not a list of findings gives none", () => {
@@ -77,7 +80,7 @@ describe("evidenceLines", () => {
           kind: "resolved",
           cnameChain: [],
           addresses: [],
-          refusedTarget: "bad​ name"
+          refusedTarget: `bad${ZWSP} name`
         },
         ns: { domain: "example.com", nameservers: [] }
       })
