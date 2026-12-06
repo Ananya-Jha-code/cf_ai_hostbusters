@@ -20,7 +20,8 @@
     "check": "oxfmt --check . && oxlint src/ && tsc",
     "test": "npm run test:unit && npm run test:workers",
     "test:unit": "vitest run",
-    "test:workers": "vitest run -c vitest.workers.config.ts"
+    "test:workers": "vitest run -c vitest.workers.config.ts",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@ai-sdk/react": "^4.0.192",
@@ -38,6 +39,7 @@
     "@babel/plugin-proposal-decorators": "^8.0.2",
     "@cloudflare/vite-plugin": "^1.70.2",
     "@cloudflare/vitest-plugin": "1.9.2",
+    "@playwright/test": "^1.65.2",
     "@rolldown/plugin-babel": "^0.2.3",
     "@tailwindcss/vite": "^4.3.1",
     "@types/node": "^26.0.1",
