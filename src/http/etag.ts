@@ -18,12 +18,23 @@ export function settingsEtag(version: number): string {
 export type IfMatchResult =
   | "ok"
   | "precondition-required"
-  | "precondition-failed";
+  | "precondition-failed"
+  | "invalid";
+
+/** RFC 9110 §8.8.3 entity-tag: optional W/, then a quoted string of etagc. */
+const ENTITY_TAG = /^(?:W\/)?"[\x21\x23-\x7e\x80-\xff]*"$/;
+
+/** The 400 detail for a malformed If-Match. Shells often strip the quotes. */
+export const IF_MATCH_SYNTAX_DETAIL =
+  'If-Match must be one quoted ETag, for example "settings.1"; keep the double quotes';
 
 /**
  * If-Match for a write: exactly one strong ETag. Missing, "*" or a list is
  * 428, since these writes need the specific version the client saw. A
- * weak or different tag is 412 (strong comparison never matches it).
+ * value that is not an entity-tag at all is "invalid" (400): it is a
+ * client error, and calling it stale would send the user looking for a
+ * change that did not happen. A weak or different tag is 412 (strong
+ * comparison never matches it).
  */
 export function checkIfMatch(
   header: string | null,
@@ -33,6 +44,7 @@ export function checkIfMatch(
   const value = header.trim();
   if (value === "" || value === "*" || value.includes(","))
     return "precondition-required";
+  if (!ENTITY_TAG.test(value)) return "invalid";
   return value === current ? "ok" : "precondition-failed";
 }
 

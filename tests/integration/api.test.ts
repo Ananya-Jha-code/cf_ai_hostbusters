@@ -160,6 +160,15 @@ describe("settings", () => {
         })
       ).status
     ).toBe(412);
+    const bare = await c.call("PUT", "/settings", {
+      body: SETTINGS,
+      ifMatch: "settings.0"
+    });
+    expect(bare.status).toBe(400);
+    expect(bare.body).toMatchObject({
+      type: "/problems/invalid-request",
+      detail: expect.stringContaining("quoted")
+    });
     const ok = await c.call("PUT", "/settings", {
       body: SETTINGS,
       ifMatch: '"settings.0"'
@@ -284,6 +293,14 @@ describe("hostnames", () => {
         })
       ).status
     ).toBe(412);
+    expect(
+      (
+        await c.call("PATCH", `/hostnames/${id}`, {
+          body: { customer_status: "churned" },
+          ifMatch: `${id}.1.0`
+        })
+      ).status
+    ).toBe(400);
     const ok = await c.call("PATCH", `/hostnames/${id}`, {
       body: { customer_status: "churned" },
       ifMatch: `"${id}.1.0"`

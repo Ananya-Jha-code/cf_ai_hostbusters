@@ -18,6 +18,7 @@ import { settingsChangeAllowed, type State } from "../core/transition";
 import {
   checkIfMatch,
   hostnameEtag,
+  IF_MATCH_SYNTAX_DETAIL,
   ifNoneMatchHits,
   settingsEtag
 } from "../http/etag";
@@ -137,6 +138,8 @@ export function putSettingsApi(
     const pre = checkIfMatch(ifMatch, settingsEtag(stored?.version ?? 0));
     if (pre === "precondition-required")
       return fail(428, "precondition-required", "If-Match is required");
+    if (pre === "invalid")
+      return fail(400, "invalid-request", IF_MATCH_SYNTAX_DETAIL);
     if (pre === "precondition-failed")
       return fail(412, "precondition-failed", "the settings have changed");
 
@@ -305,6 +308,8 @@ export function patchHostnameApi(
     );
     if (pre === "precondition-required")
       return fail(428, "precondition-required", "If-Match is required");
+    if (pre === "invalid")
+      return fail(400, "invalid-request", IF_MATCH_SYNTAX_DETAIL);
     if (pre === "precondition-failed")
       return fail(412, "precondition-failed", "the hostname has changed");
 

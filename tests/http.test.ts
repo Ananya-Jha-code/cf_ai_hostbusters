@@ -178,7 +178,21 @@ describe("ETags and preconditions", () => {
     expect(checkIfMatch('"7.3.42"', '"7.3.42"')).toBe("ok");
     expect(checkIfMatch('"7.3.41"', '"7.3.42"')).toBe("precondition-failed");
     expect(checkIfMatch('W/"7.3.42"', '"7.3.42"')).toBe("precondition-failed");
-    expect(checkIfMatch("7.3.42", '"7.3.42"')).toBe("precondition-failed");
+    expect(checkIfMatch(' "7.3.42" ', '"7.3.42"')).toBe("ok");
+  });
+
+  // A value that is not an entity-tag at all (PowerShell strips the quotes
+  // from -H 'If-Match: "settings.0"') is a client error, not a stale tag.
+  it.each([
+    "7.3.42",
+    "settings.0",
+    '"7.3.42',
+    '7.3.42"',
+    "W/7.3.42",
+    '"a"b"',
+    '"a b"'
+  ])("If-Match %j is malformed: invalid", (h) => {
+    expect(checkIfMatch(h, '"7.3.42"')).toBe("invalid");
   });
 
   it("If-None-Match: weak comparison, lists and *", () => {
