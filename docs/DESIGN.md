@@ -291,6 +291,19 @@ All routes are under `/api/v1` and scoped to the cookie's visitor. State-changin
 
 **Import** (`src/agent/import.ts`) applies a request in one transaction and returns a result for every row: `created`, `updated` or `unchanged` with the row id, or refused with `invalid-row`, `invalid-hostname` (with the normalization refusal), `duplicate-in-request` (the same normalized hostname twice), `not-allowed` or `quota-exceeded`. One refused row does not stop the others. More than 200 rows refuses the whole request. A new hostname becomes an `unknown` row through the create transition, with its event, and defaults to customer status `unknown`. For a live row, an omitted field is left alone, `customer_ref: null` clears it, and only differing fields are written, with the same effect as `PATCH` (section 10). `customer_ref` is at most 128 characters with no control or invisible characters. The quota counts live rows; an update at the quota is allowed.
 
+The body is a bare JSON array of rows, not an object wrapping one; anything else is 400 `invalid-request` with code `not-a-list`:
+
+```json
+[
+  {
+    "hostname": "shop.example.com",
+    "customer_status": "churned",
+    "customer_ref": "acct-1042"
+  },
+  { "hostname": "www.example.org" }
+]
+```
+
 Errors are RFC 9457 `application/problem+json` [24], with `type` `/problems/<slug>`. Types: `invalid-request` (with per-field `errors`), `invalid-hostname`, `unauthorized`, `forbidden`, `not-found`, `method-not-allowed`, `conflict`, `quota-exceeded`, `invalid-transition`, `precondition-required`, `precondition-failed`, `payload-too-large`, `unsupported-media-type`, `rate-limited`, `invalid-cursor`, `sweep-halted`, `server-misconfigured`, `server-error`.
 
 **Routes in detail** (`src/http/api.ts` parses; `SweepAgent.handleApi` answers, with each `If-Match` checked in the same transaction as its write):
