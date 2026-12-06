@@ -3,10 +3,18 @@ import { useAgent } from "agents/react";
 import type { AgentState } from "./agent/state";
 import { Button, PoweredByCloudflare, Text } from "@cloudflare/kumo";
 import { Toasty } from "@cloudflare/kumo/components/toast";
-import { CircleIcon, MoonIcon, SunIcon } from "@phosphor-icons/react";
+import {
+  CircleIcon,
+  GearIcon,
+  MoonIcon,
+  SunIcon,
+  UploadSimpleIcon
+} from "@phosphor-icons/react";
 import { ApiError, browserApi, type Api } from "./ui/api";
 import { ChatPanel } from "./ui/chat-panel";
 import { HostnameDrawer } from "./ui/hostname-drawer";
+import { ImportBox } from "./ui/import-box";
+import { SettingsPanel } from "./ui/settings-panel";
 import { HostnameTable } from "./ui/hostname-table";
 import { SweepSummary } from "./ui/sweep-summary";
 import { useHostnames, useNow } from "./ui/use-hostnames";
@@ -99,6 +107,9 @@ function Workspace({ api, visitorId }: { api: Api; visitorId: string }) {
   const [agentState, setAgentState] = useState<AgentState | undefined>();
   const [selected, setSelected] = useState<number | null>(null);
   const closeDrawer = useCallback(() => setSelected(null), []);
+  const [panel, setPanel] = useState<"settings" | "import" | null>(null);
+  const toggle = (p: "settings" | "import") =>
+    setPanel((cur) => (cur === p ? null : p));
   const now = useNow();
   // The generic is the agent's state type (DESIGN §11), not the class.
   const agent = useAgent<AgentState>({
@@ -145,6 +156,26 @@ function Workspace({ api, visitorId }: { api: Api; visitorId: string }) {
 
       <main className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_440px] overflow-y-auto lg:overflow-hidden">
         <section className="min-h-0 lg:overflow-y-auto p-5 space-y-4">
+          <div className="flex flex-wrap gap-2">
+            <Button
+              variant={panel === "settings" ? "primary" : "secondary"}
+              size="sm"
+              icon={<GearIcon size={14} />}
+              onClick={() => toggle("settings")}
+            >
+              Settings
+            </Button>
+            <Button
+              variant={panel === "import" ? "primary" : "secondary"}
+              size="sm"
+              icon={<UploadSimpleIcon size={14} />}
+              onClick={() => toggle("import")}
+            >
+              Import hostnames
+            </Button>
+          </div>
+          {panel === "settings" && <SettingsPanel api={api} />}
+          {panel === "import" && <ImportBox api={api} />}
           <SweepSummary api={api} state={agentState} />
           <HostnameTable
             rows={hostnames.rows}
