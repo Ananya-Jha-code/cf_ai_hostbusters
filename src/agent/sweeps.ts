@@ -29,6 +29,14 @@ export type CreateSweepResult =
   | { status: "already-running"; sweepId: number }
   | { status: "no-settings" };
 
+/** The newest sweep, running or not. */
+export function latestSweepId(db: Db): number | null {
+  return (
+    db.exec<{ id: number }>("SELECT id FROM sweeps ORDER BY id DESC LIMIT 1")[0]
+      ?.id ?? null
+  );
+}
+
 export function runningSweepId(db: Db): number | null {
   return (
     db.exec<{ id: number }>(

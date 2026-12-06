@@ -24,7 +24,7 @@ afterEach(() => {
 });
 
 /** A server tool that runs without settings or rows. */
-const REAL_TOOL = { name: "getWeather", input: { city: "Paris" } };
+const REAL_TOOL = { name: "sweep_summary", input: {} };
 
 const MIN = 60_000;
 const HOUR = 60 * MIN;

@@ -81,6 +81,14 @@ export const CHAT_HISTORY_MAX_CHARS = 12_000;
 /** Model calls in one turn: each tool round trip is one, so 4 tool calls and an answer. */
 export const CHAT_MAX_STEPS = 5;
 export const CHAT_MAX_OUTPUT_TOKENS = 1024;
+/** One tool result, as JSON characters. */
+export const TOOL_RESULT_MAX_CHARS = 6000;
+/** DNS values of one kind (addresses, nameservers, …) in one tool result. */
+export const TOOL_RESULT_MAX_LIST = 8;
+/** Rows list_hostnames returns at most; the size cap may cut it further. */
+export const LIST_HOSTNAMES_MAX = 50;
+/** Checks get_history returns at most. */
+export const GET_HISTORY_MAX = 10;
 /** §17: chat turns per visitor, every window applies. */
 export const CHAT_TURN_LIMITS = [
   { max: 20, windowMs: 1 * HOUR },
