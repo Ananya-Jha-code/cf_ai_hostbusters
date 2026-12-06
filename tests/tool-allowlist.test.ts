@@ -18,7 +18,8 @@ const ALLOWED = [
 const deps = {
   db: {} as Db,
   now: () => 0,
-  startSweep: async () => ({ status: "no-settings" as const })
+  startSweep: async () => ({ status: "no-settings" as const }),
+  changed: () => {}
 };
 
 describe("chat tool set", () => {

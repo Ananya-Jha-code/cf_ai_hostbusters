@@ -16,7 +16,17 @@ import {
   type RecordOutcome
 } from "./agent/checks";
 import { storageDb } from "./agent/db";
-import { getHostname, getSettings, bumpGeneration } from "./agent/repo";
+import {
+  bumpGeneration,
+  countByState,
+  getHostname,
+  getSettings
+} from "./agent/repo";
+import {
+  buildAgentState,
+  INITIAL_AGENT_STATE,
+  type AgentState
+} from "./agent/state";
 import { migrate } from "./agent/schema";
 import {
   checksApi,
@@ -39,6 +49,7 @@ import { handleEdge } from "./http/edge";
 import {
   createSweep,
   getSweep,
+  latestSweepId,
   markItemRequested,
   markItemSkipped,
   reconcileWorkRemains,
@@ -78,8 +89,18 @@ export type RequestCheckResult =
     }
   | { status: "not-found" | "not-checkable" | "no-settings" };
 
-export class SweepAgent extends AIChatAgent<Env> {
+/** REST routes that can change what the table shows (§11 state sync). */
+const WRITE_ROUTES: ReadonlySet<ApiCall["route"]> = new Set([
+  "settings.put",
+  "hostnames.import",
+  "hostnames.patch",
+  "hostnames.check",
+  "sweeps.start"
+]);
+
+export class SweepAgent extends AIChatAgent<Env, AgentState> {
   maxPersistedMessages = 100;
+  initialState: AgentState = INITIAL_AGENT_STATE;
   chatRecovery = true as const;
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -147,9 +168,33 @@ export class SweepAgent extends AIChatAgent<Env> {
     if (source !== "server") throw new Error("state is read-only for clients");
   }
 
+  /**
+   * §11: pushes row counts and the latest sweep to every connected browser
+   * (the SDK's state sync). Called after every write the table shows; the
+   * UI refetches rows when `change` moves.
+   */
+  private syncState(): void {
+    const sweepId = latestSweepId(this.db);
+    this.setState(
+      buildAgentState(
+        countByState(this.db),
+        sweepId === null ? null : getSweep(this.db, sweepId),
+        this.state.change
+      )
+    );
+  }
+
   // ---- REST API v1 (DESIGN §11). The Worker's only way in for REST.
 
   async handleApi(call: ApiCall): Promise<ApiReply> {
+    const reply = await this.answerApi(call);
+    // Whatever the outcome: a refused write changes nothing, and one more
+    // push is cheaper than deciding per reply.
+    if (WRITE_ROUTES.has(call.route)) this.syncState();
+    return reply;
+  }
+
+  private async answerApi(call: ApiCall): Promise<ApiReply> {
     const db = this.db;
     const now = Date.now();
     switch (call.route) {
@@ -285,6 +330,7 @@ export class SweepAgent extends AIChatAgent<Env> {
     // Any recorded check may finish a sweep item; start the next ones.
     const sweepId = runningSweepId(this.db);
     if (sweepId !== null) await this.pumpSweep(sweepId);
+    this.syncState();
     if (result.status === "recorded" && result.outcome === "dns_error") {
       const delay = dnsErrorRetryDelayMs(result.consecutiveDnsErrors);
       if (delay !== null) {
@@ -321,6 +367,7 @@ export class SweepAgent extends AIChatAgent<Env> {
     if (created.status !== "created") return created;
     await this.ensureDailySweep();
     await this.pumpSweep(created.sweepId);
+    this.syncState();
     return {
       status: "started",
       sweepId: created.sweepId,
@@ -434,7 +481,8 @@ export class SweepAgent extends AIChatAgent<Env> {
       tools: buildChatTools({
         db: this.db,
         now: Date.now,
-        startSweep: () => this.startSweep("model")
+        startSweep: () => this.startSweep("model"),
+        changed: () => this.syncState()
       }),
       // §15: a malformed or unknown tool call is a step too.
       stopWhen: isStepCount(CHAT_MAX_STEPS),

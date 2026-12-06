@@ -98,6 +98,8 @@ export interface ToolDeps {
 export interface ChatToolDeps extends ToolDeps {
   /** SweepAgent.startSweep("model"), after the rate limit allowed it. */
   startSweep: () => Promise<Exclude<SweepStart, { status: "rate-limited" }>>;
+  /** After a write the table shows (§11 state sync). */
+  changed: () => void;
 }
 
 /**
@@ -129,6 +131,7 @@ export function buildChatTools(deps: ChatToolDeps) {
           "model",
           now()
         );
+        if (result.ok && result.counts.created > 0) deps.changed();
         return importToolResult(result, inputs);
       }
     }),
