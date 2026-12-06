@@ -10,10 +10,20 @@ import {
   tool
 } from "ai";
 import { z } from "zod";
+import { storageDb } from "./agent/db";
+import { migrate } from "./agent/schema";
 
 export class SweepAgent extends AIChatAgent<Env> {
   maxPersistedMessages = 100;
   chatRecovery = true as const;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    // DESIGN §10: our migrations run before any other SQL, including the
+    // tables the agents and chat SDKs create in their constructors. Only
+    // `ctx` is used here: `this` does not exist before super().
+    migrate(storageDb(ctx.storage));
+    super(ctx, env);
+  }
 
   async onChatMessage(_onFinish: unknown, options?: OnChatMessageOptions) {
     const ai = createAI({ binding: this.env.AI });

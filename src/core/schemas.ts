@@ -5,8 +5,9 @@
 // fails `tsc`.
 
 import { z } from "zod";
-import type { CustomerStatus, RoutesToUs } from "./classify";
-import type { State } from "./transition";
+import type { CustomerStatus, HostnameClass, RoutesToUs } from "./classify";
+import type { RouteRule } from "./routes";
+import type { Actor, State } from "./transition";
 
 export const CustomerStatusSchema = z.enum(["active", "churned", "unknown"]);
 
@@ -26,6 +27,30 @@ export const StateSchema = z.enum([
   "kept"
 ]);
 
+export const HostnameClassSchema = z.enum([
+  "healthy",
+  "watching",
+  "drifted",
+  "suspect",
+  "abandoned",
+  "captive"
+]);
+
+export const ActorSchema = z.enum(["user", "model", "system", "schedule"]);
+
+export const RouteRuleSchema = z.enum([
+  "probe-ours",
+  "probe-not-ours",
+  "cf-moved",
+  "cname-target",
+  "apex-ip",
+  "nxdomain",
+  "no-records",
+  "cname-elsewhere",
+  "address-elsewhere",
+  "cannot-tell"
+]);
+
 type Equal<A, B> =
   (<T>() => T extends A ? 1 : 2) extends <T>() => T extends B ? 1 : 2
     ? true
@@ -34,6 +59,9 @@ type Equal<A, B> =
 const typesMatch: [
   Equal<z.infer<typeof CustomerStatusSchema>, CustomerStatus>,
   Equal<z.infer<typeof RoutesToUsSchema>, RoutesToUs>,
-  Equal<z.infer<typeof StateSchema>, State>
-] = [true, true, true];
+  Equal<z.infer<typeof StateSchema>, State>,
+  Equal<z.infer<typeof HostnameClassSchema>, HostnameClass>,
+  Equal<z.infer<typeof ActorSchema>, Actor>,
+  Equal<z.infer<typeof RouteRuleSchema>, RouteRule>
+] = [true, true, true, true, true, true];
 void typesMatch;

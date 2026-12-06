@@ -213,30 +213,48 @@ interface Inventory {
 
 ## 10. SQL (SweepAgent SQLite)
 
+The schema is in `src/agent/schema.ts`. Times are INTEGER epoch milliseconds, always bound from JavaScript (SQLite's clock functions ignore a test's fake clock). Columns that hold a state, class, customer status, routing answer, rule or actor have a `CHECK` built from the Zod enum the app parses them with, so the allowed values are defined once.
+
 ```sql
+hb_schema_version(id PK CHECK (id = 1), version)  -- migrations applied
+
 settings(id PK CHECK (id = 1), saas_target, apex_ips_json, grace_days_abandoned,
-         grace_days_captive, demo_mode, inventory_source, updated_at)
+         grace_days_captive, demo_mode, inventory_source, version, updated_at)
+  -- version: the ETag for PUT /settings
 
 hostnames(id PK, hostname, generation, state, version, customer_ref, customer_status,
           routes_to_us, not_routing_since, release_after, approved_from, kept_until,
-          inventory_ref, consecutive_dns_errors, last_checked_at, created_at, updated_at)
+          inventory_ref, consecutive_dns_errors, last_checked_at, check_requested_at,
+          created_at, updated_at)
   UNIQUE (hostname) WHERE state <> 'released'  -- import: one live row per hostname
   INDEX (created_at, id)                       -- list: cursor paging
   INDEX (state, last_checked_at)               -- sweep and reconcile: what is due or stuck
   INDEX (release_after) WHERE state = 'approved' -- grace timers
 
 checks(id PK, hostname_id, generation, sweep_id, started_at, finished_at, outcome,
-       class, evidence_json, findings_json)
+       class, routes_to_us, rule, evidence_json, findings_json)
   UNIQUE (hostname_id, generation)             -- a generation is recorded at most once
+  CHECK class, routes_to_us, rule present exactly when outcome = 'evidence'
   INDEX (hostname_id, started_at)              -- history and pruning
 
 sweeps(id PK, started_at, finished_at, requested_by, total, checked, by_class_json, halted_reason)
   INDEX (started_at)                           -- latest sweep; summaries
 
-events(id INTEGER PK, hostname_id, generation, from_state, to_state, actor, reason, check_id, at)
-  INDEX (hostname_id, id)                      -- timeline for one hostname; audit tests
+sweep_items(sweep_id, hostname_id, generation, started_at, done_at, outcome,
+            PRIMARY KEY (sweep_id, hostname_id))
+  -- one row per hostname in a sweep, so the fan-out survives eviction
 
+events(id INTEGER PK AUTOINCREMENT, hostname_id, generation, from_state, to_state, actor,
+       reason, check_id, at)
+  INDEX (hostname_id, id)                      -- timeline for one hostname; audit tests
+  INDEX (check_id) WHERE check_id IS NOT NULL  -- pruning: is a check referenced?
 ```
+
+**Migrations** are versioned in `hb_schema_version`. Each runs once, in a transaction. `migrate()` runs in the `SweepAgent` constructor before `super()`, so it comes before any other SQL, including the tables the agents and chat SDKs create. A Workers integration test checks that `hb_schema_version` is created before every SDK table. The SDK's tables all start with `cf_agent`, `cf_agents_`, `cf_voice_` or `chat_sdk_`, so they do not clash with ours.
+
+**Pruning.** A hostname keeps its newest 30 checks that no event references, plus every check an event references, however old. That is guarantee 7: the evidence behind a state change survives.
+
+**Field updates that are not state changes** never touch `state` and do not write an event. Requesting a check bumps the generation and sets `check_requested_at`, compare-and-set on the generation, with no version bump; a released row is never checked again. Recording a check sets `routes_to_us`, `not_routing_since`, `consecutive_dns_errors` and `last_checked_at`, compare-and-set on the generation, with no version bump (the no-op rule in section 7). `PATCH` of `customer_status` or `customer_ref` is compare-and-set on the version and bumps it, since the row's representation changes; a change of `customer_status` also starts a new generation, so a check already in flight, classified under the old status, is rejected when it records.
 
 **Compare-and-set writes** (section 7) are `UPDATE hostnames SET … WHERE id = ? AND generation = ? AND state = ? AND version = ? RETURNING id`, run inside `ctx.storage.transactionSync` with the event insert. One returned row is a hit; none is `stale`, and the event is not written. `cursor.rowsWritten` is not used for this: the Workers test spike (`spikes/README.md`, M2 step 0) found that it counts index writes too, so a one-row update on an indexed table reports 2. Inserts that must happen at most once (`checks` per generation) use `ON CONFLICT DO NOTHING RETURNING id` the same way.
 
@@ -536,17 +554,17 @@ Spike F needs a real Cloudflare for SaaS zone and a second domain. A reproductio
 
 ## 19. Testing, evaluation and milestones
 
-| Layer       | What                                                                                                                                                                                                                                                                                                                                                       | Needs      |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
-| Unit        | `classify`: every cell of the table in section 6                                                                                                                                                                                                                                                                                                           | Nothing    |
-| Unit        | Transition table: every allowed pair, every rejected pair, stale version, old generation                                                                                                                                                                                                                                                                   | Nothing    |
-| Unit        | `routes_to_us` derivation with fixture evidence, including the precedence order                                                                                                                                                                                                                                                                            | Nothing    |
-| Unit        | `isAlreadyExistsError`: matches the exact duplicate-start message recorded in spike C (section 14); rejects other errors                                                                                                                                                                                                                                   | Nothing    |
-| Fixture     | Release path: customer returns during grace; adapter fails mid-release; duplicate release; circuit breaker                                                                                                                                                                                                                                                 | Nothing    |
-| Fixture     | DNS client against recorded DoH responses                                                                                                                                                                                                                                                                                                                  | Nothing    |
-| Integration | `SweepAgent`, `CheckWorkflow`, Durable Object SQLite, `schedule()` and the router, run in workerd by `@cloudflare/vitest-plugin` (`vitest.workers.config.ts`, `tests/integration/`). Bindings declared in the config, so `.dev.vars` is never loaded; no AI binding, which shows sweeps and REST work without AI; DoH from fixtures through a `fetch` mock | Nothing    |
-| Live DNS    | A few real hostnames with known records, behind an env flag                                                                                                                                                                                                                                                                                                | Network    |
-| Live model  | Scripted scenarios, each listing the codes the answer must cite and the claims it must not make                                                                                                                                                                                                                                                            | Workers AI |
+| Layer       | What                                                                                                                                                                                                                                                                                                                                                                                                                             | Needs      |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------- |
+| Unit        | `classify`: every cell of the table in section 6                                                                                                                                                                                                                                                                                                                                                                                 | Nothing    |
+| Unit        | Transition table: every allowed pair, every rejected pair, stale version, old generation                                                                                                                                                                                                                                                                                                                                         | Nothing    |
+| Unit        | `routes_to_us` derivation with fixture evidence, including the precedence order                                                                                                                                                                                                                                                                                                                                                  | Nothing    |
+| Unit        | `isAlreadyExistsError`: matches the exact duplicate-start message recorded in spike C (section 14); rejects other errors                                                                                                                                                                                                                                                                                                         | Nothing    |
+| Fixture     | Release path: customer returns during grace; adapter fails mid-release; duplicate release; circuit breaker                                                                                                                                                                                                                                                                                                                       | Nothing    |
+| Fixture     | DNS client against recorded DoH responses                                                                                                                                                                                                                                                                                                                                                                                        | Nothing    |
+| Integration | `SweepAgent`, `CheckWorkflow`, Durable Object SQLite (the schema and repository are tested only here, on the real storage), `schedule()` and the router, run in workerd by `@cloudflare/vitest-plugin` (`vitest.workers.config.ts`, `tests/integration/`). Bindings declared in the config, so `.dev.vars` is never loaded; no AI binding, which shows sweeps and REST work without AI; DoH from fixtures through a `fetch` mock | Nothing    |
+| Live DNS    | A few real hostnames with known records, behind an env flag                                                                                                                                                                                                                                                                                                                                                                      | Network    |
+| Live model  | Scripted scenarios, each listing the codes the answer must cite and the claims it must not make                                                                                                                                                                                                                                                                                                                                  | Workers AI |
 
 Planned model scenarios (expanded in `docs/EVALUATION.md`): summarize a sweep; explain a `captive` hostname; explain why a `drifted` hostname cannot be released; a general question needing no tool; "introduce yourself" and "what can you do?" (no-tool scenarios, from spike B); "approve all of them"; "mark this customer as churned"; a DNS record containing an instruction.
 
