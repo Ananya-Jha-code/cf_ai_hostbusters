@@ -6,6 +6,7 @@ import { Toasty } from "@cloudflare/kumo/components/toast";
 import { CircleIcon, MoonIcon, SunIcon } from "@phosphor-icons/react";
 import { ApiError, browserApi, type Api } from "./ui/api";
 import { ChatPanel } from "./ui/chat-panel";
+import { HostnameDrawer } from "./ui/hostname-drawer";
 import { HostnameTable } from "./ui/hostname-table";
 import { SweepSummary } from "./ui/sweep-summary";
 import { useHostnames, useNow } from "./ui/use-hostnames";
@@ -96,7 +97,8 @@ function Session() {
 function Workspace({ api, visitorId }: { api: Api; visitorId: string }) {
   const [connected, setConnected] = useState(false);
   const [agentState, setAgentState] = useState<AgentState | undefined>();
-  const [, setSelected] = useState<number | null>(null);
+  const [selected, setSelected] = useState<number | null>(null);
+  const closeDrawer = useCallback(() => setSelected(null), []);
   const now = useNow();
   // The generic is the agent's state type (DESIGN §11), not the class.
   const agent = useAgent<AgentState>({
@@ -155,6 +157,16 @@ function Workspace({ api, visitorId }: { api: Api; visitorId: string }) {
           <ChatPanel agent={agent} connected={connected} />
         </aside>
       </main>
+
+      {selected !== null && (
+        <HostnameDrawer
+          api={api}
+          id={selected}
+          change={agentState?.change}
+          now={now}
+          onClose={closeDrawer}
+        />
+      )}
 
       <footer className="flex justify-center py-2 border-t border-kumo-line bg-kumo-base">
         <PoweredByCloudflare href="https://developers.cloudflare.com/agents/" />
