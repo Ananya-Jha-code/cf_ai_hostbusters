@@ -125,6 +125,56 @@ export function inRanges(ip: Ip, ranges: readonly Cidr[]): boolean {
   );
 }
 
+/** Whether every address in `inner` is in `outer`. Never across families. */
+export function contains(outer: Cidr, inner: Cidr): boolean {
+  return (
+    outer.version === inner.version &&
+    outer.prefix <= inner.prefix &&
+    (inner.base & mask(outer.version, outer.prefix)) === outer.base
+  );
+}
+
+/** CIDR ranges either nest or are disjoint, so overlap is containment. */
+export function overlaps(a: Cidr, b: Cidr): boolean {
+  return contains(a, b) || contains(b, a);
+}
+
+// Never where public traffic lands (IANA special-purpose registries,
+// RFC 6890 and later). Used to refuse such ranges in apex_ips (§12).
+const RESERVED_V4 = [
+  "0.0.0.0/8", // "this network"
+  "10.0.0.0/8", // private (RFC 1918)
+  "100.64.0.0/10", // carrier-grade NAT
+  "127.0.0.0/8", // loopback
+  "169.254.0.0/16", // link-local
+  "172.16.0.0/12", // private (RFC 1918)
+  "192.0.0.0/24", // IETF protocol assignments
+  "192.0.2.0/24", // documentation
+  "192.88.99.0/24", // deprecated 6to4 relay anycast
+  "192.168.0.0/16", // private (RFC 1918)
+  "198.18.0.0/15", // benchmarking
+  "198.51.100.0/24", // documentation
+  "203.0.113.0/24", // documentation
+  "224.0.0.0/4", // multicast
+  "240.0.0.0/4" // reserved, including 255.255.255.255
+].map(parseCidr);
+
+/** IPv6 outside global unicast is refused outright. */
+const GLOBAL_UNICAST_V6 = parseCidr("2000::/3");
+const RESERVED_V6 = [
+  "2001::/23", // IETF protocol assignments, including Teredo
+  "2001:db8::/32", // documentation
+  "2002::/16", // 6to4
+  "3fff::/20" // documentation
+].map(parseCidr);
+
+/** Whether any part of `range` is private, special-purpose or reserved. */
+export function isReservedRange(range: Cidr): boolean {
+  if (range.version === 6 && !contains(GLOBAL_UNICAST_V6, range)) return true;
+  const reserved = range.version === 4 ? RESERVED_V4 : RESERVED_V6;
+  return reserved.some((r) => overlaps(r, range));
+}
+
 function mask(version: 4 | 6, prefix: number): bigint {
   const bits = BigInt(BITS[version]);
   const all = (1n << bits) - 1n;

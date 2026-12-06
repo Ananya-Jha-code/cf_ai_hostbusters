@@ -8,7 +8,7 @@
   "assets": {
     "directory": "./public",
     "not_found_handling": "single-page-application",
-    "run_worker_first": ["/agents/*"]
+    "run_worker_first": ["/agents/*", "/api/*"]
   },
   "durable_objects": {
     "bindings": [
@@ -18,6 +18,13 @@
       }
     ]
   },
+  "workflows": [
+    {
+      "name": "hostbusters-check",
+      "binding": "CHECK_WORKFLOW",
+      "class_name": "CheckWorkflow"
+    }
+  ],
   "migrations": [
     {
       "new_sqlite_classes": ["SweepAgent"],

@@ -1,5 +1,5 @@
 import { createAI } from "agents/models/ai-sdk";
-import { routeAgentRequest, type Schedule } from "agents";
+import { routeAgentRequest, type Connection, type Schedule } from "agents";
 import { getSchedulePrompt, scheduleSchema } from "agents/schedule";
 import { AIChatAgent, type OnChatMessageOptions } from "@cloudflare/ai-chat";
 import {
@@ -10,10 +10,340 @@ import {
   tool
 } from "ai";
 import { z } from "zod";
+import {
+  findStuckChecks,
+  getCheckInputs,
+  recordCheck,
+  type CheckRecordInput,
+  type RecordOutcome
+} from "./agent/checks";
+import { storageDb } from "./agent/db";
+import { getHostname, getSettings, bumpGeneration } from "./agent/repo";
+import { migrate } from "./agent/schema";
+import {
+  checksApi,
+  consumeRateLimit,
+  eventsApi,
+  getHostnameApi,
+  getSettingsApi,
+  getSweepApi,
+  importApi,
+  jsonReply,
+  listApi,
+  patchHostnameApi,
+  problemReply,
+  putSettingsApi,
+  type ApiCall,
+  type ApiReply
+} from "./agent/api";
+import { createApiHandlers } from "./http/api";
+import { handleEdge } from "./http/edge";
+import {
+  createSweep,
+  getSweep,
+  markItemRequested,
+  markItemSkipped,
+  reconcileWorkRemains,
+  refreshSweep,
+  runningSweepId,
+  type SweepView
+} from "./agent/sweeps";
+import { DAILY_SWEEP_CRON, RECONCILE_DELAY_MS } from "./config/limits";
+import { checkInstanceId, dnsErrorRetryDelayMs } from "./core/check-plan";
+import { isAlreadyExistsError } from "./core/errors";
+import type { CheckParams } from "./workflows/check";
+
+export { CheckWorkflow } from "./workflows/check";
+
+export type StartSweepResult =
+  | { status: "started"; sweepId: number; total: number }
+  | { status: "already-running"; sweepId: number }
+  | { status: "no-settings" };
+
+export type RequestCheckResult =
+  | {
+      status: "started" | "already-running" | "start-failed";
+      generation: number;
+      instanceId: string;
+    }
+  | { status: "not-found" | "not-checkable" | "no-settings" };
 
 export class SweepAgent extends AIChatAgent<Env> {
   maxPersistedMessages = 100;
   chatRecovery = true as const;
+
+  constructor(ctx: DurableObjectState, env: Env) {
+    // DESIGN §10: our migrations run before any other SQL, including the
+    // tables the agents and chat SDKs create in their constructors. Only
+    // `ctx` is used here: `this` does not exist before super().
+    migrate(storageDb(ctx.storage));
+    super(ctx, env);
+  }
+
+  /**
+   * §17: agent state is written by the server only. The SDK lets a client
+   * push state over the WebSocket unless this hook refuses it.
+   */
+  validateStateChange(
+    _nextState: unknown,
+    source: Connection | "server"
+  ): void {
+    if (source !== "server") throw new Error("state is read-only for clients");
+  }
+
+  // ---- REST API v1 (DESIGN §11). The Worker's only way in for REST.
+
+  async handleApi(call: ApiCall): Promise<ApiReply> {
+    const db = this.db;
+    const now = Date.now();
+    switch (call.route) {
+      case "settings.get":
+        return getSettingsApi(db, call.ifNoneMatch);
+      case "settings.put":
+        return putSettingsApi(db, call.ifMatch, call.body, now);
+      case "hostnames.import":
+        return importApi(db, call.body, now);
+      case "hostnames.list":
+        return listApi(db, call);
+      case "hostnames.get":
+        return getHostnameApi(db, call.id, call.ifNoneMatch);
+      case "hostnames.patch":
+        return patchHostnameApi(db, call.id, call.ifMatch, call.body, now);
+      case "hostnames.checks":
+        return checksApi(db, call);
+      case "hostnames.events":
+        return eventsApi(db, call);
+      case "hostnames.check": {
+        const limited = consumeRateLimit(db, "check-request", now);
+        if (limited !== null) return limited;
+        const r = await this.requestCheck(call.id);
+        switch (r.status) {
+          case "not-found":
+            return problemReply(404, "not-found");
+          case "not-checkable":
+            return problemReply(
+              409,
+              "conflict",
+              "a release is in progress or the hostname is released",
+              { reason: "not-checkable" }
+            );
+          case "no-settings":
+            return problemReply(409, "conflict", "save settings first", {
+              reason: "no-settings"
+            });
+          default:
+            return jsonReply(
+              { status: r.status, generation: r.generation },
+              undefined,
+              202
+            );
+        }
+      }
+      case "sweeps.start": {
+        const limited = consumeRateLimit(db, "sweep-start", now);
+        if (limited !== null) return limited;
+        const r = await this.startSweep("user");
+        if (r.status === "no-settings") {
+          return problemReply(409, "conflict", "save settings first", {
+            reason: "no-settings"
+          });
+        }
+        if (r.status === "already-running") {
+          return problemReply(409, "conflict", "a sweep is running", {
+            reason: "sweep-running",
+            sweep_id: r.sweepId
+          });
+        }
+        return jsonReply(
+          { sweep_id: r.sweepId, total: r.total },
+          undefined,
+          202
+        );
+      }
+      case "sweeps.get":
+        return getSweepApi(db, call.id);
+    }
+  }
+
+  private get db() {
+    return storageDb(this.ctx.storage);
+  }
+
+  // ---- Checks (DESIGN §14). RPC for CheckWorkflow and the REST layer.
+
+  /**
+   * Starts a check: a new generation (compare-and-set), then a
+   * CheckWorkflow run with the instance id for that generation. A release
+   * in flight owns its row, and a released row is never checked again.
+   * If the run fails to start, the generation is already bumped, so the
+   * stuck-check reconcile requests it again later.
+   */
+  async requestCheck(
+    hostnameId: number,
+    options: { sweepId?: number | null } = {}
+  ): Promise<RequestCheckResult> {
+    const db = this.db;
+    const now = Date.now();
+    const prepared = db.transaction(() => {
+      const row = getHostname(db, hostnameId);
+      if (row === null) return { status: "not-found" } as const;
+      if (row.state === "releasing" || row.state === "released")
+        return { status: "not-checkable" } as const;
+      if (getSettings(db) === null) return { status: "no-settings" } as const;
+      const generation = bumpGeneration(db, row.id, row.generation, now);
+      if (generation === null) return { status: "not-checkable" } as const;
+      return { status: "bumped", generation } as const;
+    });
+    if (prepared.status !== "bumped") return prepared;
+
+    const { generation } = prepared;
+    const instanceId = checkInstanceId(this.name, hostnameId, generation);
+    try {
+      await this.runWorkflow<CheckParams>(
+        "CHECK_WORKFLOW",
+        { hostnameId, generation, sweepId: options.sweepId ?? null },
+        { id: instanceId }
+      );
+      await this.ensureReconcileScheduled();
+      return { status: "started", generation, instanceId };
+    } catch (e) {
+      await this.ensureReconcileScheduled();
+      if (isAlreadyExistsError(e))
+        return { status: "already-running", generation, instanceId };
+      console.error("CheckWorkflow did not start", { hostnameId, generation });
+      return { status: "start-failed", generation, instanceId };
+    }
+  }
+
+  /** CheckWorkflow load step. */
+  getInputs(
+    hostnameId: number,
+    generation: number
+  ): { hostname: string } | null {
+    return getCheckInputs(this.db, hostnameId, generation);
+  }
+
+  /** CheckWorkflow record step. A DNS error schedules a retry (§14 cadence). */
+  async recordCheck(input: CheckRecordInput): Promise<RecordOutcome> {
+    const result = recordCheck(this.db, input, Date.now());
+    // Any recorded check may finish a sweep item; start the next ones.
+    const sweepId = runningSweepId(this.db);
+    if (sweepId !== null) await this.pumpSweep(sweepId);
+    if (result.status === "recorded" && result.outcome === "dns_error") {
+      const delay = dnsErrorRetryDelayMs(result.consecutiveDnsErrors);
+      if (delay !== null) {
+        await this.schedule(delay / 1000, "retryCheck", {
+          hostnameId: input.hostnameId,
+          generation: input.generation
+        });
+      }
+    }
+    return result;
+  }
+
+  /** Scheduled after a DNS error. Skipped if a newer check was requested since. */
+  async retryCheck(payload: {
+    hostnameId: number;
+    generation: number;
+  }): Promise<void> {
+    const row = getHostname(this.db, payload.hostnameId);
+    if (row === null || row.generation !== payload.generation) return;
+    await this.requestCheck(payload.hostnameId);
+  }
+
+  // ---- Sweeps (DESIGN §14).
+
+  /**
+   * Starts a sweep over every hostname that is not kept, releasing or
+   * released. Reconcile runs first. One sweep at a time. Works with no AI.
+   */
+  async startSweep(
+    requestedBy: "user" | "schedule" | "model"
+  ): Promise<StartSweepResult> {
+    await this.reconcileStuckChecks();
+    const created = createSweep(this.db, requestedBy, Date.now());
+    if (created.status !== "created") return created;
+    await this.ensureDailySweep();
+    await this.pumpSweep(created.sweepId);
+    return {
+      status: "started",
+      sweepId: created.sweepId,
+      total: created.total
+    };
+  }
+
+  getSweep(sweepId: number): SweepView | null {
+    return getSweep(this.db, sweepId);
+  }
+
+  /** Scheduled daily (cron). */
+  async dailySweep(): Promise<void> {
+    await this.startSweep("schedule");
+  }
+
+  /**
+   * Starts checks for claimed items. A claimed item whose check cannot be
+   * requested is skipped, which frees a slot, so it refreshes again. A
+   * start that failed keeps its item in flight: the generation is bumped,
+   * so the stuck-check reconcile retries it.
+   */
+  private async pumpSweep(sweepId: number): Promise<void> {
+    for (;;) {
+      const { claimed } = refreshSweep(this.db, sweepId, Date.now());
+      if (claimed.length === 0) return;
+      let skipped = false;
+      for (const hostnameId of claimed) {
+        const r = await this.requestCheck(hostnameId, { sweepId });
+        if ("generation" in r) {
+          markItemRequested(this.db, sweepId, hostnameId, r.generation);
+        } else {
+          markItemSkipped(this.db, sweepId, hostnameId, Date.now());
+          skipped = true;
+        }
+      }
+      if (!skipped) return;
+    }
+  }
+
+  /**
+   * §14 reconcile, on a one-shot timer while work remains: stuck checks,
+   * then the running sweep. Reschedules itself until nothing is left.
+   */
+  async reconcile(): Promise<void> {
+    await this.reconcileStuckChecks();
+    const sweepId = runningSweepId(this.db);
+    if (sweepId !== null) await this.pumpSweep(sweepId);
+    if (reconcileWorkRemains(this.db)) await this.ensureReconcileScheduled();
+  }
+
+  /** One future reconcile at a time. */
+  private async ensureReconcileScheduled(): Promise<void> {
+    const nowSeconds = Date.now() / 1000;
+    const pending = this.getSchedules().some(
+      (s) => s.callback === "reconcile" && s.time > nowSeconds
+    );
+    if (!pending) await this.schedule(RECONCILE_DELAY_MS / 1000, "reconcile");
+  }
+
+  /** One daily sweep schedule per visitor. */
+  private async ensureDailySweep(): Promise<void> {
+    if (!this.getSchedules().some((s) => s.callback === "dailySweep")) {
+      await this.schedule(DAILY_SWEEP_CRON, "dailySweep");
+    }
+  }
+
+  /** §14 reconcile: re-request checks stuck for over 5 minutes. */
+  async reconcileStuckChecks(): Promise<
+    { id: number; generation: number; status: RequestCheckResult["status"] }[]
+  > {
+    const stuck = findStuckChecks(this.db, Date.now());
+    const results = [];
+    for (const s of stuck) {
+      const r = await this.requestCheck(s.id);
+      results.push({ id: s.id, generation: s.generation, status: r.status });
+    }
+    return results;
+  }
 
   async onChatMessage(_onFinish: unknown, options?: OnChatMessageOptions) {
     const ai = createAI({ binding: this.env.AI });
@@ -170,10 +500,12 @@ If the user asks to schedule a task, use the schedule tool to schedule the task.
 }
 
 export default {
+  // DESIGN §9, §11: every request that reaches the Worker goes through the
+  // edge pipeline, which derives the agent name from the signed cookie.
   async fetch(request: Request, env: Env) {
-    return (
-      (await routeAgentRequest(request, env)) ||
-      new Response("Not found", { status: 404 })
-    );
+    return handleEdge(request, env, {
+      routeAgent: (r) => routeAgentRequest(r, env),
+      handlers: createApiHandlers(env)
+    });
   }
 } satisfies ExportedHandler<Env>;

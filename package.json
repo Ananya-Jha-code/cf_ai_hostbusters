@@ -18,7 +18,9 @@
     "format": "oxfmt --write .",
     "lint": "oxlint src/",
     "check": "oxfmt --check . && oxlint src/ && tsc",
-    "test": "vitest run"
+    "test": "npm run test:unit && npm run test:workers",
+    "test:unit": "vitest run",
+    "test:workers": "vitest run -c vitest.workers.config.ts"
   },
   "dependencies": {
     "@ai-sdk/react": "^4.0.192",
@@ -36,6 +38,7 @@
   "devDependencies": {
     "@babel/plugin-proposal-decorators": "^8.0.2",
     "@cloudflare/vite-plugin": "^1.70.2",
+    "@cloudflare/vitest-plugin": "1.9.2",
     "@rolldown/plugin-babel": "^0.2.3",
     "@tailwindcss/vite": "^4.3.1",
     "@types/node": "^26.0.1",

@@ -638,3 +638,262 @@ _Step 3 was still uncommitted, so only step 4's DESIGN hunks were staged for thi
 ```
 
 _Neither existed. Added the `settings-changed` row and a `settingsChangeAllowed` guard, tests first (12 red, then green). The §11 row was shortened so the formatter wouldn't re-pad the whole table._
+
+#### 2026-12-03 06:30
+
+```text
+Commit PROMPTS.md and prompts/raw-log.md as "docs: prompt history for
+Milestone 1", then push m1-core to origin.
+```
+
+## Milestone 2
+
+### Session 5 (session 8e1d48a5)
+
+#### 2026-12-03 06:46
+
+```text
+Read .claude/CLAUDE.md and docs/DESIGN.md (all of §8–§14, §16, §19).
+Milestone 2: DNS client, CheckWorkflow, sweeps, REST API, manual adapter.
+Sweeps must work with no AI.
+
+Don't write code yet. Propose a step-by-step breakdown where each step is
+one commit with its own tests, ending in a working sweep over seed data.
+Include:
+- SQLite schema and a small repository layer that applies transition()
+  results with a compare-and-set UPDATE and the event insert in one
+  transaction.
+- The DoH client (§12 limits, cache, sanitizing, SERVFAIL as dns_error),
+  tested against tests/fixtures/doh/ plus the synthetic chain-to-NXDOMAIN
+  fixture.
+- Findings rules (§13): not built in M1.
+- recordCheck, CheckWorkflow, reconcile for stuck checks.
+- Sweeps (concurrency 5), the manual adapter, import, seed data (10–15
+  hostnames covering every class).
+- REST API v1 with the signed cookie, Origin check, ETags and RFC 9457
+  errors; Zod parsing at the edge; settings validation (parseCidr,
+  settingsChangeAllowed).
+- The open items recorded in §19 for M2.
+Also propose how to test code that needs Durable Objects, SQLite and
+Workflows: whether to add @cloudflare/vitest-pool-workers for integration
+tests alongside the Node unit tests, and what each runtime covers.
+```
+
+_The plan had a spike (step 0) and eleven steps, and listed six gaps in the design for me to decide, including whether M2 needs a DNS cache at all._
+
+#### 2026-12-03 07:26
+
+```text
+Decisions:
+1. Run step 0 (the pool spike). If it passes all five questions, move to
+   Vitest 4.1 + @cloudflare/vitest-pool-workers. Otherwise Node-only plus a
+   wrangler dev smoke script, with the gap noted.
+2. Adopt gaps 1, 2 (cannot_tell clears not_routing_since), 3, 4 and 6 as
+   proposed. Gap 5: no DNS cache in M2. Each check queries distinct names,
+   workflow step results already prevent repeat lookups on retry, and the
+   final pre-release check bypasses the cache. Record that reasoning in
+   §12 and drop the dns_cache table and RPC from the plan.
+3. Approve/cancel/keep stay in M4. Add simple per-visitor rate limits on
+   POST /check and POST /sweeps in M2 (§17 DNS-scanner row).
+4. I'll get a test domain later; seed from fixtures for now.
+5. I'll add COOKIE_SECRET to .dev.vars myself.
+Start with step 0 and report the spike results before step 1.
+```
+
+_Spike: the Workers pool now ships as `@cloudflare/vitest-plugin` and runs on Vitest 5, so no downgrade was needed. It also found that the SQLite cursor's `rowsWritten` counts index writes, so compare-and-set can't rely on it; `UPDATE … RETURNING` can._
+
+#### 2026-12-03 07:37
+
+```text
+Approved: add @cloudflare/vitest-plugin 1.10.2 (pinned) as a root dev
+dependency and keep Vitest 5. Before committing, run npm ls wrangler
+workerd miniflare and confirm there's one copy of each; if the plugin
+pulls a different wrangler/workerd, tell me before going further.
+Update allowScripts if needed.
+
+Commits:
+1. "spike: Workers test pool via @cloudflare/vitest-plugin" for spikes/pool
+   and the README notes.
+2. "test: Workers integration test config" for the dependency,
+   vitest.workers.config.ts (explicit bindings, no AI, no .dev.vars),
+   npm test running both suites, the §19 integration-test row, and the
+   repository using UPDATE … RETURNING for compare-and-set (note it in
+   §14 or §10 with the rowsWritten finding).
+Then start step 1.
+```
+
+_Version check: 1.10.2 brought its own copies of wrangler and workerd. 1.9.2 shares the ones wrangler 4.168.0 uses, so I chose it._
+
+#### 2026-12-03 07:41
+
+```text
+Yes, option A: install @cloudflare/vitest-plugin 1.9.2 exactly, confirm
+one copy each of wrangler, miniflare and workerd, re-run the spike's 12
+tests on 1.9.2, correct the version in spikes/README.md, then make
+commit 2 as planned and start step 1.
+```
+
+#### 2026-12-05 23:26
+
+```text
+Approved, all three as proposed:
+1. apex_ips: refuse prefixes wider than /24 (IPv4) or /48 (IPv6), and
+   private/reserved ranges. Add the reason to §12 (a wide range would
+   turn drifted customers healthy and abandoned hostnames captive).
+2. Rate limits as proposed, in limits.ts.
+3. Use the update-cloudflare-ranges script; you may run it once.
+Tests first, then npm test and npm run check, review against §16, and
+commit: "M2 step 1: limits, stored-enum schemas, settings validation,
+bundled Cloudflare ranges".
+```
+
+#### 2026-12-05 23:36
+
+```text
+Good. For steps 2 and 3 (DoH parser + sanitizer, then the DoH client
+and evidence collection), skip the plan-approval stop: go ahead, tests
+first, and commit each step separately. Stop and ask only if a design
+decision comes up that DESIGN.md doesn't settle. After step 3, stop and
+send me the step 4 (findings) plan before writing code.
+```
+
+_Node vs workerd: the DoH client sent `redirect: "error"`, which Node accepts and workerd rejects, so every DNS lookup in production would have failed while the unit tests passed. The Workers integration test caught it; the client now uses `redirect: "manual"` and refuses any 3xx._
+
+#### 2026-12-05 23:56
+
+```text
+Approved, with decisions 1–3 as proposed. One addition: exactly one
+finding per check carries decisive: true, the one whose rule determined
+routesToUs (per the §12 precedence). Test that it's always exactly one,
+and that with CNAME_ELSEWHERE plus APEX_IPS_MATCH the apex finding is
+the decisive one. Add the rule to §13, and note in §15 that the model
+explains a decision from the decisive finding. Tests first; commit as
+"M2 step 4: findings rules".
+
+Then send me the step 5 plan (schema and repository) before writing
+code.
+```
+
+#### 2026-12-06 00:16
+
+```text
+Approved, including Workers-only repository tests. One change: pruning
+must never delete a check referenced by an event's check_id (guarantee 7:
+the evidence behind a state change must survive). Keep the newest 30
+unreferenced checks per hostname plus every referenced one. Add an
+integration test where an old referenced check survives pruning, and
+note the rule in §10.
+
+Also make sure migrations run before any other SQL on start, including
+the chat SDK's first use.
+
+Tests first; commit as "M2 step 5: schema, repository, cursors".
+Then do step 6 (inventory interface, manual adapter, import) without
+stopping for plan approval, and commit it. Stop before step 7 and send
+me its plan: recordCheck must insert the check, set the check fields and
+apply the transition in one transaction, and do nothing else if the
+check insert is a duplicate.
+```
+
+_Pruning as planned would have deleted the evidence behind old state changes. Migrations now run in the agent's constructor, before `super()`, so they run before the chat SDK's first SQL._
+
+#### 2026-12-06 00:39
+
+```text
+Step 6 approved, including the §8 change.
+
+Step 7: decisions 1 and 2 as proposed. Decision 3, change it: the
+workflow only collects evidence (load, collect, record). recordCheck
+runs evaluate() inside its transaction against the row as stored at that
+moment, so classification always uses current inputs and the generation
+guard only has to vouch for the evidence. Update DESIGN §14 (steps and
+the "safe twice" column) and §16.1 if wording changes. Add a test where
+customer_status changes after collect but before record (without a
+generation bump, by calling the repo directly) and the recorded class
+reflects the new status.
+
+Note for step 9: visitor ids must match the workflow id pattern; use a
+fixed letter prefix so base64url's leading "-" can't break it.
+
+Tests first; commit as "M2 step 7: recordCheck, CheckWorkflow, stuck-check
+reconcile". Then do step 8 (sweeps and reconcile scheduling) without
+stopping for plan approval and commit it. Stop before step 9 (the HTTP
+edge) and send me its plan, since that's the security boundary.
+```
+
+_Changed decision 3: the plan classified inside the workflow, so a customer-status change between collect and record would have been classified with the old status. The new test shows the recorded class follows the status as stored at record time._
+
+#### 2026-12-06 01:16
+
+```text
+Approved, with decisions:
+1. Hostname ETag "<id>.<version>.<latestCheckId>" for If-None-Match and
+   If-Match. Update §11.
+2. Invalid cookie: 401 and clear it. Note in §15 or the M3 plan that the
+   UI reloads on 401.
+3. Per-IP rate limits: defer to M6 as a required item before the public
+   link is shared. Add it to §17 and the M6 row in §19.
+4. SameSite=Lax as proposed.
+Also note in docs/RUNBOOK.md (create it) that a missing COOKIE_SECRET
+makes every request 500, so `wrangler secret put COOKIE_SECRET` must
+happen before the first deploy.
+
+Tests first; commit as "M2 step 9: HTTP edge". Then do steps 10 (REST
+routes) and 11 (seed data and the end-to-end sweep) without stopping for
+plan approval, committing each. Stop after step 11 with a summary and
+tell me how to try the API myself against npm run dev.
+```
+
+_A tampered-cookie test found that the cookie signature accepted two spellings: the last base64url character has two unused bits. It couldn't forge a cookie, but verification now accepts only the canonical encoding._
+
+_Two tests in the first draft of step 10 were placeholders that asserted nothing useful. Claude replaced them with real tests before committing._
+
+_End-to-end: the 14-row seed swept twice through the real API with no AI. Every row got its expected class from its expected rule, and the second sweep wrote no events._
+
+#### 2026-12-06 02:59
+
+```text
+I tested M2 against npm run dev with live DNS: settings, import of 4
+hostnames, sweep, list. All four classes came out as expected
+(healthy, drifted, healthy/cannot_tell, abandoned). Three small fixes:
+1. A malformed If-Match (quotes stripped by PowerShell) returned 412
+   "the settings have changed". Make a syntactically invalid If-Match
+   return 400 invalid-request with a clear detail; keep 412 for a
+   well-formed stale ETag. Test both.
+2. Document the import body shape (a bare JSON array of rows) with an
+   example in DESIGN §11, and note that If-Match values must keep their
+   quotes (PowerShell needs \" escaping) in a short "Trying the API"
+   section of README.md, with my curl.exe commands.
+3. Confirm the Access-Control-Allow-Origin header under npm run dev comes
+   from Vite, not our code; if so, disable dev-server CORS in
+   vite.config.ts so dev matches production.
+Commit each, then draft the Milestone 2 section of PROMPTS.md from
+prompts/raw-log.md.
+
+PROMPTS.md notes:
+
+commit all
+```
+
+```text
+Milestone 2: checks and sweeps work end to end, without AI.
+- DoH client with §12 limits; SERVFAIL as dns_error; no cache (by design).
+- Findings with exactly one decisive finding per check.
+- SQLite schema; compare-and-set via UPDATE … RETURNING; events and
+  check inserts in one transaction; pruning never deletes audit evidence.
+- CheckWorkflow (load → collect → record), classification inside
+  recordCheck's transaction; stuck-check reconcile; sweeps capped at 5.
+- HTTP edge: signed visitor cookie, Origin checks, ETags that include
+  the latest check, RFC 9457 errors.
+- Workers integration tests caught a redirect option that would have
+  broken every DNS lookup in production.
+Manual test against live DNS: all four expected classes.
+```
+
+_The second block is the milestone summary, pasted with the prompt._
+
+_My manual test found what the automated tests didn't: PowerShell stripped the quotes from If-Match, and the 412 "the settings have changed" pointed at the wrong cause. A malformed If-Match is now 400 with a detail that says to keep the quotes, checked against the live dev server._
+
+_CORS: the header came from Vite's dev-server middleware, which reflects localhost origins and answers preflights itself. With it off, a preflight reaches the Worker and gets 405, as it would in production._
+
+_The log records prompts, not my shell commands, so Claude wrote equivalent `curl.exe` commands for the README and ran them in Windows PowerShell 5.1._

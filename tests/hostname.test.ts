@@ -2,7 +2,8 @@ import { describe, expect, it } from "vitest";
 import {
   isPublicSuffix,
   normalizeHostname,
-  normalizeName
+  normalizeName,
+  registrableDomain
 } from "../src/core/hostname";
 
 // DESIGN §12, "Hostname normalization".
@@ -279,5 +280,36 @@ describe("normalizeName: mechanics only, for DNS evidence names", () => {
     expect(normalizeName("1.2.3.4")).toEqual(no("ip-literal"));
     expect(normalizeName("-a.com")).toEqual(no("invalid-label"));
     expect(normalizeName("*.a.com")).toEqual(no("invalid-label"));
+  });
+});
+
+// §12 evidence 3: NS is queried for the registrable domain of H, which is
+// the public suffix (ICANN section) plus one label.
+describe("registrableDomain", () => {
+  it.each([
+    ["www.microsoft.com", "microsoft.com"],
+    ["microsoft.com", "microsoft.com"],
+    ["a.b.c.shop.customer-one.com", "customer-one.com"],
+    ["shop.customer.co.uk", "customer.co.uk"],
+    ["customer.co.uk", "customer.co.uk"],
+    ["www.kunden.xn--bcher-kva.de", "xn--bcher-kva.de"],
+    // An unlisted TLD falls under the implicit "*" rule.
+    ["shop.customer.unlistedtld", "customer.unlistedtld"]
+  ])("%s -> %s", (name, expected) => {
+    expect(registrableDomain(name)).toBe(expected);
+  });
+
+  it("follows wildcard and exception rules", () => {
+    // *.kawasaki.jp is a wildcard rule and !city.kawasaki.jp an exception.
+    expect(registrableDomain("www.city.kawasaki.jp")).toBe("city.kawasaki.jp");
+    expect(registrableDomain("shop.customer.foo.kawasaki.jp")).toBe(
+      "customer.foo.kawasaki.jp"
+    );
+  });
+
+  it("is null for a public suffix itself", () => {
+    expect(registrableDomain("com")).toBeNull();
+    expect(registrableDomain("co.uk")).toBeNull();
+    expect(registrableDomain("foo.kawasaki.jp")).toBeNull();
   });
 });
