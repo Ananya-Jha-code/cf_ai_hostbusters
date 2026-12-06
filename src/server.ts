@@ -48,6 +48,7 @@ import {
 } from "./agent/sweeps";
 import { consumeChatTurn } from "./agent/chat-turns";
 import { pruneHistory } from "./ai/history";
+import { SYSTEM_PROMPT_V1 } from "./ai/prompts/system.v1";
 import { buildChatTools } from "./ai/tools";
 import { killSwitchOn } from "./ai/kill-switch";
 import { fixedReply, KILL_SWITCH_REPLY, turnLimitReply } from "./ai/replies";
@@ -426,9 +427,7 @@ export class SweepAgent extends AIChatAgent<Env> {
 
     const result = streamText({
       model: this.chatModel(),
-      // Replaced by src/ai/prompts/system.v1.ts in Milestone 3 step 6.
-      instructions:
-        "You are HostBusters, an assistant that helps a SaaS provider find custom hostnames its customers have abandoned. Answer from tool results.",
+      instructions: SYSTEM_PROMPT_V1,
       // §15: earlier turns as text only, within the history budget.
       messages: await convertToModelMessages(pruneHistory(this.messages)),
       maxOutputTokens: CHAT_MAX_OUTPUT_TOKENS,

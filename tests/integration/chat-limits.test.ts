@@ -184,7 +184,9 @@ describe("one turn", () => {
       );
       expect(partTypes).not.toContain("tool-call");
       expect(partTypes).not.toContain("tool-result");
-      expect(JSON.stringify(prompt)).not.toContain(REAL_TOOL.name);
+      // The system prompt names every tool; the conversation must not.
+      const conversation = prompt.filter((m) => m.role !== "system");
+      expect(JSON.stringify(conversation)).not.toContain(REAL_TOOL.name);
       // A turn whose only content was tool calls leaves nothing behind (the
       // SDK's pruneMessages left an empty assistant message).
       const empty = prompt.filter(
