@@ -20,7 +20,7 @@ const nullableTime = time.nullable();
 export const HOSTNAME_COLUMNS = `id, hostname, generation, state, version,
   customer_ref, customer_status, routes_to_us, not_routing_since,
   release_after, approved_from, kept_until, inventory_ref,
-  consecutive_dns_errors, last_checked_at, check_requested_at, created_at,
+  inventory_removed_at, consecutive_dns_errors, last_checked_at, check_requested_at, created_at,
   updated_at`;
 
 const HostnameRowSchema = z
@@ -38,6 +38,7 @@ const HostnameRowSchema = z
     approved_from: StateSchema.nullable(),
     kept_until: nullableTime,
     inventory_ref: z.string().nullable(),
+    inventory_removed_at: nullableTime,
     consecutive_dns_errors: id,
     last_checked_at: nullableTime,
     check_requested_at: nullableTime,
@@ -58,6 +59,7 @@ const HostnameRowSchema = z
     approvedFrom: r.approved_from,
     keptUntil: r.kept_until,
     inventoryRef: r.inventory_ref,
+    inventoryRemovedAt: r.inventory_removed_at,
     consecutiveDnsErrors: r.consecutive_dns_errors,
     lastCheckedAt: r.last_checked_at,
     checkRequestedAt: r.check_requested_at,

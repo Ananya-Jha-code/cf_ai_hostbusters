@@ -131,7 +131,10 @@ const MIGRATIONS: readonly (readonly string[])[] = [
     `CREATE INDEX events_hostname ON events (hostname_id, id)`,
     // Pruning: is this check the evidence behind a state change?
     `CREATE INDEX events_check ON events (check_id) WHERE check_id IS NOT NULL`
-  ]
+  ],
+  // 2: the manual inventory adapter (§8). When the hostname was removed
+  // from the manual inventory; not a state, which only transition() sets.
+  [`ALTER TABLE hostnames ADD COLUMN inventory_removed_at INTEGER`]
 ];
 
 export const SCHEMA_VERSION = MIGRATIONS.length;

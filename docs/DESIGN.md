@@ -190,14 +190,15 @@ interface Inventory {
 }
 ```
 
-| Adapter      | Source                                     | `release` does                                                                                                       | Used for                                       |
-| ------------ | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
-| `manual`     | Rows pasted or imported by the operator    | Marks the row released in HostBusters' own table. Reported as `simulated: true` in the API and "Simulated" in the UI | The public demo; milestones 1 to 4             |
-| `cloudflare` | List Custom Hostnames on one real zone [8] | `DELETE` on the custom hostname, which also deletes its certificates [1][8]                                          | A real zone owned by the deployer; milestone 5 |
+| Adapter      | Source                                     | `release` does                                                                                                                                     | Used for                                       |
+| ------------ | ------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------- |
+| `manual`     | Rows pasted or imported by the operator    | Marks the hostname removed from HostBusters' own list (`inventory_removed_at`). Reported as `simulated: true` in the API and "Simulated" in the UI | The public demo; milestones 1 to 4             |
+| `cloudflare` | List Custom Hostnames on one real zone [8] | `DELETE` on the custom hostname, which also deletes its certificates [1][8]                                                                        | A real zone owned by the deployer; milestone 5 |
 
 - In `cloudflare` mode the API token is a wrangler secret for a single zone. The API reference lists `SSL and Certificates Read` or `SSL and Certificates Write` as the accepted permissions for listing custom hostnames [8][9]. Spike E confirms what delete needs. Visitors never supply tokens.
 - Until Milestone 5, `PUT /settings` refuses `inventory_source: cloudflare` with `unsupported`.
 - `release` is safe to repeat: a second delete of a hostname that is already gone returns `already_gone`, which counts as success.
+- In `manual` mode the "upstream" is the `inventory_removed_at` column. `release` sets it and changes nothing else; `confirmGone` reads it; `list` returns live rows where it is unset. The adapter never sets a row's state: only `transition()` does (section 16), when `ReleaseWorkflow` records the release. So the manual adapter follows the same steps as the real one: remove upstream, confirm, then record. An item whose `ref` (the row id) names a different hostname is refused.
 - In `cloudflare` mode the adapter also supplies Cloudflare's own `status` for each hostname (for example `active`, `pending`, `moved`) [3], used as evidence in section 12.
 
 ## 9. Durable Object
@@ -224,7 +225,7 @@ settings(id PK CHECK (id = 1), saas_target, apex_ips_json, grace_days_abandoned,
 
 hostnames(id PK, hostname, generation, state, version, customer_ref, customer_status,
           routes_to_us, not_routing_since, release_after, approved_from, kept_until,
-          inventory_ref, consecutive_dns_errors, last_checked_at, check_requested_at,
+          inventory_ref, inventory_removed_at, consecutive_dns_errors, last_checked_at, check_requested_at,
           created_at, updated_at)
   UNIQUE (hostname) WHERE state <> 'released'  -- import: one live row per hostname
   INDEX (created_at, id)                       -- list: cursor paging
@@ -250,7 +251,7 @@ events(id INTEGER PK AUTOINCREMENT, hostname_id, generation, from_state, to_stat
   INDEX (check_id) WHERE check_id IS NOT NULL  -- pruning: is a check referenced?
 ```
 
-**Migrations** are versioned in `hb_schema_version`. Each runs once, in a transaction. `migrate()` runs in the `SweepAgent` constructor before `super()`, so it comes before any other SQL, including the tables the agents and chat SDKs create. A Workers integration test checks that `hb_schema_version` is created before every SDK table. The SDK's tables all start with `cf_agent`, `cf_agents_`, `cf_voice_` or `chat_sdk_`, so they do not clash with ours.
+**Migrations** are versioned in `hb_schema_version`. Migration 1 is the Milestone 2 schema; migration 2 adds `hostnames.inventory_removed_at` for the manual adapter (section 8). Each runs once, in a transaction. `migrate()` runs in the `SweepAgent` constructor before `super()`, so it comes before any other SQL, including the tables the agents and chat SDKs create. A Workers integration test checks that `hb_schema_version` is created before every SDK table. The SDK's tables all start with `cf_agent`, `cf_agents_`, `cf_voice_` or `chat_sdk_`, so they do not clash with ours.
 
 **Pruning.** A hostname keeps its newest 30 checks that no event references, plus every check an event references, however old. That is guarantee 7: the evidence behind a state change survives.
 
@@ -266,21 +267,23 @@ Limits live in `src/config/limits.ts`: 200 hostnames per visitor, 30 stored chec
 
 All routes are under `/api/v1` and scoped to the cookie's visitor. State-changing requests require a same-origin `Origin` header.
 
-| Method   | Path                               | Notes                                                                                                                                             |
-| -------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| GET, PUT | `/settings`                        | Target, apex IPs, grace periods. `PUT` needs `If-Match`; 409 while any row is `releasing`; else resets class and `approved` rows to `unknown`     |
-| POST     | `/hostnames:import`                | Up to 200 rows: `hostname`, optional `customer_ref`, `customer_status`. Upsert by hostname; a repeat import changes nothing that is already equal |
-| GET      | `/hostnames?state&limit&cursor`    | `{ items, next_cursor }`. Cursor is opaque                                                                                                        |
-| GET      | `/hostnames/{id}`                  | `ETag: "<id>.<version>"`. `If-None-Match` gives 304                                                                                               |
-| GET      | `/hostnames/{id}/checks`           | Cursor paged, with a diff against the previous check                                                                                              |
-| GET      | `/hostnames/{id}/events`           | Cursor paged                                                                                                                                      |
-| PATCH    | `/hostnames/{id}`                  | Change `customer_status` or `customer_ref`. `If-Match` required                                                                                   |
-| POST     | `/hostnames/{id}/check`            | Request one check. 202                                                                                                                            |
-| PUT      | `/hostnames/{id}/release-approval` | Approve. `If-Match` required (428 if missing, 412 if stale). Rejected unless the state is releasable                                              |
-| DELETE   | `/hostnames/{id}/release-approval` | Cancel during grace                                                                                                                               |
-| PUT      | `/hostnames/{id}/keep`             | Body: `until`. `If-Match` required                                                                                                                |
-| POST     | `/sweeps`                          | Start a sweep. 202 with the sweep id                                                                                                              |
-| GET      | `/sweeps/{id}`                     | Progress and counts by class                                                                                                                      |
+| Method   | Path                               | Notes                                                                                                                                                                      |
+| -------- | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET, PUT | `/settings`                        | Target, apex IPs, grace periods. `PUT` needs `If-Match`; 409 while any row is `releasing`; else resets class and `approved` rows to `unknown`                              |
+| POST     | `/hostnames:import`                | Up to 200 rows: `hostname`, optional `customer_ref`, `customer_status`. Upsert by hostname; a repeat import changes nothing that is already equal. Per-row results (below) |
+| GET      | `/hostnames?state&limit&cursor`    | `{ items, next_cursor }`. Cursor is opaque                                                                                                                                 |
+| GET      | `/hostnames/{id}`                  | `ETag: "<id>.<version>"`. `If-None-Match` gives 304                                                                                                                        |
+| GET      | `/hostnames/{id}/checks`           | Cursor paged, with a diff against the previous check                                                                                                                       |
+| GET      | `/hostnames/{id}/events`           | Cursor paged                                                                                                                                                               |
+| PATCH    | `/hostnames/{id}`                  | Change `customer_status` or `customer_ref`. `If-Match` required                                                                                                            |
+| POST     | `/hostnames/{id}/check`            | Request one check. 202                                                                                                                                                     |
+| PUT      | `/hostnames/{id}/release-approval` | Approve. `If-Match` required (428 if missing, 412 if stale). Rejected unless the state is releasable                                                                       |
+| DELETE   | `/hostnames/{id}/release-approval` | Cancel during grace                                                                                                                                                        |
+| PUT      | `/hostnames/{id}/keep`             | Body: `until`. `If-Match` required                                                                                                                                         |
+| POST     | `/sweeps`                          | Start a sweep. 202 with the sweep id                                                                                                                                       |
+| GET      | `/sweeps/{id}`                     | Progress and counts by class                                                                                                                                               |
+
+**Import** (`src/agent/import.ts`) applies a request in one transaction and returns a result for every row: `created`, `updated` or `unchanged` with the row id, or refused with `invalid-row`, `invalid-hostname` (with the normalization refusal), `duplicate-in-request` (the same normalized hostname twice), `not-allowed` or `quota-exceeded`. One refused row does not stop the others. More than 200 rows refuses the whole request. A new hostname becomes an `unknown` row through the create transition, with its event, and defaults to customer status `unknown`. For a live row, an omitted field is left alone, `customer_ref: null` clears it, and only differing fields are written, with the same effect as `PATCH` (section 10). `customer_ref` is at most 128 characters with no control or invisible characters. The quota counts live rows; an update at the quota is allowed.
 
 Errors are RFC 9457 `application/problem+json` [24]. Types: `invalid-hostname`, `not-found`, `quota-exceeded`, `invalid-transition`, `precondition-required`, `precondition-failed`, `rate-limited`, `invalid-cursor`, `forbidden`, `sweep-halted`.
 
@@ -483,16 +486,16 @@ Grace periods: 7 days for `abandoned` and `suspect`, 1 day for `captive`. Settin
 - Why not `workers-ai-provider`: on the binding path, every version from 3.1.14 to 4.0.1 duplicates streamed text and tool-call arguments with this model, which breaks tool calls (cloudflare/ai PR #663, closed unmerged). The package is deprecated in favour of `createAI` [25]. Spike B confirmed that `createAI` streams text and tool calls from this model without duplicated tokens (`spikes/README.md`).
 - The server accepts exactly one new user message per request and rebuilds history from its own storage, so the browser cannot rewrite what the model sees.
 
-| Tool               | Effect                                                                                                                                          |
-| ------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `list_hostnames`   | Read: filter by state; returns hostname, class, customer status, days not routing                                                               |
-| `get_hostname`     | Read: latest findings and evidence for one hostname                                                                                             |
-| `get_history`      | Read: recent checks and what changed between them                                                                                               |
-| `sweep_summary`    | Read: counts by class for the latest sweep, and whether it was halted                                                                           |
-| `explain_finding`  | Read: the fixed description for a finding code from section 13                                                                                  |
-| `import_hostnames` | Creates `unknown` rows from a list the user typed                                                                                               |
-| `start_sweep`      | Starts a sweep; returns "started", never a result                                                                                               |
-| `propose_release`  | Changes nothing. Returns a card listing up to 10 releasable hostnames; the browser's Approve button calls `approveRelease` with each row's ETag |
+| Tool               | Effect                                                                                                                                                                                             |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `list_hostnames`   | Read: filter by state; returns hostname, class, customer status, days not routing                                                                                                                  |
+| `get_hostname`     | Read: latest findings and evidence for one hostname                                                                                                                                                |
+| `get_history`      | Read: recent checks and what changed between them                                                                                                                                                  |
+| `sweep_summary`    | Read: counts by class for the latest sweep, and whether it was halted                                                                                                                              |
+| `explain_finding`  | Read: the fixed description for a finding code from section 13                                                                                                                                     |
+| `import_hostnames` | Creates `unknown` rows from a list the user typed. Bare hostnames only: customer fields are refused (`not-allowed`), new rows get customer status `unknown`, and an existing row is left unchanged |
+| `start_sweep`      | Starts a sweep; returns "started", never a result                                                                                                                                                  |
+| `propose_release`  | Changes nothing. Returns a card listing up to 10 releasable hostnames; the browser's Approve button calls `approveRelease` with each row's ETag                                                    |
 
 - All tools take schema-validated arguments and act only on the current visitor's rows.
 - Tool input schemas are string-first. Spike B found that Llama 3.3 sends numeric arguments as strings, and `z.number()` rejected them twice before a call succeeded (`spikes/README.md`). Numbers use `z.coerce.number()` with explicit bounds. Every other argument is a string or a string enum. No bare `z.number()` and no boolean arguments, because `z.coerce.boolean()` turns `"false"` into `true`.

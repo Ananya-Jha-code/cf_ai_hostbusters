@@ -11,6 +11,9 @@ export const MAX_HOSTNAMES = 200;
 export const MAX_CHECKS_STORED_PER_HOSTNAME = 30;
 export const CHECK_CONCURRENCY = 5;
 export const MAX_APPROVAL_BATCH = 10;
+/** §11: rows in one POST /hostnames:import. */
+export const MAX_IMPORT_ROWS = 200;
+export const CUSTOMER_REF_MAX_CHARS = 128;
 
 // §12: the DoH client. No answer cache in M2 (§12 says why).
 export const DOH_TIMEOUT_MS = 3 * SECOND;

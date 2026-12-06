@@ -236,38 +236,50 @@ export interface CustomerPatch {
  * customer status also starts a new generation, so a check already in
  * flight, classified under the old status, is rejected when it records.
  */
+export type CustomerResult =
+  | { ok: true; row: HostnameRow }
+  | { ok: false; error: "not-found" | "stale" };
+
 export function updateCustomer(
   db: Db,
   id: number,
   expectedVersion: number,
   patch: CustomerPatch,
   now: number
-):
-  | { ok: true; row: HostnameRow }
-  | { ok: false; error: "not-found" | "stale" } {
-  return db.transaction(() => {
-    const row = getHostname(db, id);
-    if (row === null) return { ok: false, error: "not-found" } as const;
-    const status = patch.customerStatus ?? row.customerStatus;
-    const ref =
-      patch.customerRef === undefined ? row.customerRef : patch.customerRef;
-    const generation =
-      status !== row.customerStatus ? row.generation + 1 : row.generation;
+): CustomerResult {
+  return db.transaction(() =>
+    updateCustomerWithin(db, id, expectedVersion, patch, now)
+  );
+}
 
-    const updated = db.exec(
-      `UPDATE hostnames SET customer_status = ?, customer_ref = ?, generation = ?, version = version + 1, updated_at = ?
-        WHERE id = ? AND version = ? AND state <> 'released'
-        RETURNING id`,
-      status,
-      ref,
-      generation,
-      now,
-      id,
-      expectedVersion
-    );
-    if (updated.length === 0) return { ok: false, error: "stale" } as const;
-    return { ok: true, row: getHostname(db, id) as HostnameRow } as const;
-  });
+export function updateCustomerWithin(
+  db: Db,
+  id: number,
+  expectedVersion: number,
+  patch: CustomerPatch,
+  now: number
+): CustomerResult {
+  const row = getHostname(db, id);
+  if (row === null) return { ok: false, error: "not-found" };
+  const status = patch.customerStatus ?? row.customerStatus;
+  const ref =
+    patch.customerRef === undefined ? row.customerRef : patch.customerRef;
+  const generation =
+    status !== row.customerStatus ? row.generation + 1 : row.generation;
+
+  const updated = db.exec(
+    `UPDATE hostnames SET customer_status = ?, customer_ref = ?, generation = ?, version = version + 1, updated_at = ?
+      WHERE id = ? AND version = ? AND state <> 'released'
+      RETURNING id`,
+    status,
+    ref,
+    generation,
+    now,
+    id,
+    expectedVersion
+  );
+  if (updated.length === 0) return { ok: false, error: "stale" };
+  return { ok: true, row: getHostname(db, id) as HostnameRow };
 }
 
 export interface CheckFields {
