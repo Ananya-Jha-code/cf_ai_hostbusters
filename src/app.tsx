@@ -1,9 +1,10 @@
-import { Suspense, useCallback, useState } from "react";
+import { Suspense, useCallback, useEffect, useMemo, useState } from "react";
 import { useAgent } from "agents/react";
 import type { AgentState } from "./agent/state";
 import { Button, PoweredByCloudflare, Text } from "@cloudflare/kumo";
 import { Toasty } from "@cloudflare/kumo/components/toast";
 import { CircleIcon, MoonIcon, SunIcon } from "@phosphor-icons/react";
+import { ApiError, browserApi, type Api } from "./ui/api";
 import { ChatPanel } from "./ui/chat-panel";
 
 function ThemeToggle() {
@@ -35,13 +36,73 @@ function ThemeToggle() {
   );
 }
 
-function Workspace() {
+/**
+ * DESIGN §11, §19 Milestone 3: the agent WebSocket path must name the
+ * visitor's own agent, and the cookie is HttpOnly, so the page asks
+ * /api/v1/session for the id first (this also issues the cookie on a first
+ * visit). Any 401 reloads the page once (browserApi).
+ */
+function Session() {
+  const [fatal, setFatal] = useState<string | null>(null);
+  const api = useMemo(
+    () =>
+      browserApi(() =>
+        setFatal(
+          "This browser's session was refused twice in a row. Clear this site's cookies and reload."
+        )
+      ),
+    []
+  );
+  const [visitorId, setVisitorId] = useState<string | null>(null);
+
+  useEffect(() => {
+    let live = true;
+    api
+      .getSession()
+      .then((r) => {
+        if (live) setVisitorId(r.data.visitor_id);
+      })
+      .catch((e: unknown) => {
+        if (live && !(e instanceof ApiError && e.status === 401))
+          setFatal(
+            e instanceof Error ? e.message : "The server did not answer."
+          );
+      });
+    return () => {
+      live = false;
+    };
+  }, [api]);
+
+  if (fatal !== null) {
+    return (
+      <div className="flex items-center justify-center h-screen p-6">
+        <Text variant="secondary">{fatal}</Text>
+      </div>
+    );
+  }
+  if (visitorId === null) {
+    return (
+      <div className="flex items-center justify-center h-screen text-kumo-inactive">
+        Starting...
+      </div>
+    );
+  }
+  return <Workspace api={api} visitorId={visitorId} />;
+}
+
+function Workspace({ api, visitorId }: { api: Api; visitorId: string }) {
   const [connected, setConnected] = useState(false);
   // The generic is the agent's state type (DESIGN §11), not the class.
   const agent = useAgent<AgentState>({
     agent: "SweepAgent",
+    name: visitorId,
     onOpen: useCallback(() => setConnected(true), []),
-    onClose: useCallback(() => setConnected(false), [])
+    // A WebSocket upgrade refused with 401 is invisible to the page, so a
+    // close asks /session: a 401 there reloads (browserApi).
+    onClose: useCallback(() => {
+      setConnected(false);
+      api.getSession().catch(() => {});
+    }, [api])
   });
 
   return (
@@ -93,7 +154,7 @@ export default function App() {
           </div>
         }
       >
-        <Workspace />
+        <Session />
       </Suspense>
     </Toasty>
   );
