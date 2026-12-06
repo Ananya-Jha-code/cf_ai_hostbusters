@@ -1,0 +1,1072 @@
+{
+ "_synthetic": "Hand-made DoH JSON answers for the demo seed (src/seed/demo.ts), keyed by \"<name> <TYPE>\". Not recordings: the domains are made up. Generated once; edit by hand if a case changes.",
+ "responses": {
+  "shop.alder-demo.com A": {
+   "Status": 0,
+   "TC": false,
+   "RD": true,
+   "RA": true,
+   "AD": false,
+   "CD": false,
+   "Question": [
+    {
+     "name": "shop.alder-demo.com",
+     "type": 1
+    }
+   ],
+   "Answer": [
+    {
+     "name": "shop.alder-demo.com",
+     "type": 5,
+     "data": "customers.hostbusters-saas.com.",
+     "TTL": 300
+    },
+    {
+     "name": "customers.hostbusters-saas.com",
+     "type": 1,
+     "data": "104.16.5.5",
+     "TTL": 300
+    }
+   ]
+  },
+  "shop.alder-demo.com AAAA": {
+   "Status": 0,
+   "TC": false,
+   "RD": true,
+   "RA": true,
+   "AD": false,
+   "CD": false,
+   "Question": [
+    {
+     "name": "shop.alder-demo.com",
+     "type": 28
+    }
+   ],
+   "Answer": [
+    {
+     "name": "shop.alder-demo.com",
+     "type": 5,
+     "data": "customers.hostbusters-saas.com.",
+     "TTL": 300
+    }
+   ],
+   "Authority": [
+    {
+     "name": "hostbusters-saas.com",
+     "type": 6,
+     "TTL": 300,
+     "data": "ns1.hostbusters-saas.com. hostmaster.hostbusters-saas.com. 2026120501 7200 3600 1209600 300"
+    }
+   ]
+  },
+  "alder-demo.com NS": {
+   "Status": 0,
+   "TC": false,
+   "RD": true,
+   "RA": true,
+   "AD": false,
+   "CD": false,
+   "Question": [
+    {
+     "name": "alder-demo.com",
+     "type": 2
+    }
+   ],
+   "Answer": [
+    {
+     "name": "alder-demo.com",
+     "type": 2,
+     "data": "ns1.alder-demo.com.",
+     "TTL": 300
+    },
+    {
+     "name": "alder-demo.com",
+     "type": 2,
+     "data": "ns2.alder-demo.com.",
+     "TTL": 300
+    }
+   ]
+  },
+  "birch-demo.com A": {
+   "Status": 0,
+   "TC": false,
+   "RD": true,
+   "RA": true,
+   "AD": false,
+   "CD": false,
+   "Question": [
+    {
+     "name": "birch-demo.com",
+     "type": 1
+    }
+   ],
+   "Answer": [
+    {
+     "name": "birch-demo.com",
+     "type": 1,
+     "data": "162.159.140.10",
+     "TTL": 300
+    }
+   ]
+  },
+  "birch-demo.com AAAA": {
+   "Status": 0,
+   "TC": false,
+   "RD": true,
+   "RA": true,
+   "AD": false,
+   "CD": false,
+   "Question": [
+    {
+     "name": "birch-demo.com",
+     "type": 28
+    }
+   ],
+   "Authority": [
+    {
+     "name": "birch-demo.com",
+     "type": 6,
+     "TTL": 300,
+     "data": "ns1.birch-demo.com. hostmaster.birch-demo.com. 2026120501 7200 3600 1209600 300"
+    }
+   ]
+  },
+  "birch-demo.com NS": {
+   "Status": 0,
+   "TC": false,
+   "RD": true,
+   "RA": true,
+   "AD": false,
+   "CD": false,
+   "Question": [
+    {
+     "name": "birch-demo.com",
+     "type": 2
+    }
+   ],
+   "Answer": [
+    {
+     "name": "birch-demo.com",
+     "type": 2,
+     "data": "ns1.birch-demo.com.",
+     "TTL": 300
+    },
+    {
+     "name": "birch-demo.com",
+     "type": 2,
+     "data": "ns2.birch-demo.com.",
+     "TTL": 300
+    }
+   ]
+  },
+  "www.cedar-demo.com A": {
+   "Status": 0,
+   "TC": false,
+   "RD": true,
+   "RA": true,
+   "AD": false,
+   "CD": false,
+   "Question": [
+    {
+     "name": "www.cedar-demo.com",
+     "type": 1
+    }
+   ],
+   "Answer": [
+    {
+     "name": "www.cedar-demo.com",
+     "type": 1,
+     "data": "104.16.20.30",
+     "TTL": 300
+    }
+   ]
+  },
+  "www.cedar-demo.com AAAA": {
+   "Status": 0,
+   "TC": false,
+   "RD": true,
+   "RA": true,
+   "AD": false,
+   "CD": false,
+   "Question": [
+    {
+     "name": "www.cedar-demo.com",
+     "type": 28
+    }
+   ],
+   "Authority": [
+    {
+     "name": "cedar-demo.com",
+     "type": 6,
+     "TTL": 300,
+     "data": "ns1.cedar-demo.com. hostmaster.cedar-demo.com. 2026120501 7200 3600 1209600 300"
+    }
+   ]
+  },
+  "cedar-demo.com NS": {
+   "Status": 0,
+   "TC": false,
+   "RD": true,
+   "RA": true,
+   "AD": false,
+   "CD": false,
+   "Question": [
+    {
+     "name": "cedar-demo.com",
+     "type": 2
+    }
+   ],
+   "Answer": [
+    {
+     "name": "cedar-demo.com",
+     "type": 2,
+     "data": "ns1.cedar-demo.com.",
+     "TTL": 300
+    },
+    {
+     "name": "cedar-demo.com",
+     "type": 2,
+     "data": "ns2.cedar-demo.com.",
+     "TTL": 300
+    }
+   ]
+  },
+  "shop.dogwood-demo.com A": {
+   "Status": 0,
+   "TC": false,
+   "RD": true,
+   "RA": true,
+   "AD": false,
+   "CD": false,
+   "Question": [
+    {
+     "name": "shop.dogwood-demo.com",
+     "type": 1
+    }
+   ],
+   "Answer": [
+    {
+     "name": "shop.dogwood-demo.com",
+     "type": 5,
+     "data": "edge.other-host.net.",
+     "TTL": 300
+    },
+    {
+     "name": "edge.other-host.net",
+     "type": 1,
+     "data": "23.45.137.206",
+     "TTL": 300
+    }
+   ]
+  },
+  "shop.dogwood-demo.com AAAA": {
+   "Status": 0,
+   "TC": false,
+   "RD": true,
+   "RA": true,
+   "AD": false,
+   "CD": false,
+   "Question": [
+    {
+     "name": "shop.dogwood-demo.com",
+     "type": 28
+    }
+   ],
+   "Answer": [
+    {
+     "name": "shop.dogwood-demo.com",
+     "type": 5,
+     "data": "edge.other-host.net.",
+     "TTL": 300
+    }
+   ],
+   "Authority": [
+    {
+     "name": "other-host.net",
+     "type": 6,
+     "TTL": 300,
+     "data": "ns1.other-host.net. hostmaster.other-host.net. 2026120501 7200 3600 1209600 300"
+    }
+   ]
+  },
+  "dogwood-demo.com NS": {
+   "Status": 0,
+   "TC": false,
+   "RD": true,
+   "RA": true,
+   "AD": false,
+   "CD": false,
+   "Question": [
+    {
+     "name": "dogwood-demo.com",
+     "type": 2
+    }
+   ],
+   "Answer": [
+    {
+     "name": "dogwood-demo.com",
+     "type": 2,
+     "data": "ns1.dogwood-demo.com.",
+     "TTL": 300
+    },
+    {
+     "name": "dogwood-demo.com",
+     "type": 2,
+     "data": "ns2.dogwood-demo.com.",
+     "TTL": 300
+    }
+   ]
+  },
+  "www.elm-demo.com A": {
+   "Status": 3,
+   "TC": false,
+   "RD": true,
+   "RA": true,
+   "AD": false,
+   "CD": false,
+   "Question": [
+    {
+     "name": "www.elm-demo.com",
+     "type": 1
+    }
+   ],
+   "Authority": [
+    {
+     "name": "elm-demo.com",
+     "type": 6,
+     "TTL": 300,
+     "data": "ns1.elm-demo.com. hostmaster.elm-demo.com. 2026120501 7200 3600 1209600 300"
+    }
+   ]
+  },
+  "www.elm-demo.com AAAA": {
+   "Status": 3,
+   "TC": false,
+   "RD": true,
+   "RA": true,
+   "AD": false,
+   "CD": false,
+   "Question": [
+    {
+     "name": "www.elm-demo.com",
+     "type": 28
+    }
+   ],
+   "Authority": [
+    {
+     "name": "elm-demo.com",
+     "type": 6,
+     "TTL": 300,
+     "data": "ns1.elm-demo.com. hostmaster.elm-demo.com. 2026120501 7200 3600 1209600 300"
+    }
+   ]
+  },
+  "elm-demo.com NS": {
+   "Status": 0,
+   "TC": false,
+   "RD": true,
+   "RA": true,
+   "AD": false,
+   "CD": false,
+   "Question": [
+    {
+     "name": "elm-demo.com",
+     "type": 2
+    }
+   ],
+   "Answer": [
+    {
+     "name": "elm-demo.com",
+     "type": 2,
+     "data": "ns1.elm-demo.com.",
+     "TTL": 300
+    },
+    {
+     "name": "elm-demo.com",
+     "type": 2,
+     "data": "ns2.elm-demo.com.",
+     "TTL": 300
+    }
+   ]
+  },
+  "shop.fir-demo.com A": {
+   "Status": 0,
+   "TC": false,
+   "RD": true,
+   "RA": true,
+   "AD": false,
+   "CD": false,
+   "Question": [
+    {
+     "name": "shop.fir-demo.com",
+     "type": 1
+    }
+   ],
+   "Answer": [
+    {
+     "name": "shop.fir-demo.com",
+     "type": 5,
+     "data": "customers.hostbusters-saas.com.",
+     "TTL": 300
+    },
+    {
+     "name": "customers.hostbusters-saas.com",
+     "type": 1,
+     "data": "104.16.5.5",
+     "TTL": 300
+    }
+   ]
+  },
+  "shop.fir-demo.com AAAA": {
+   "Status": 0,
+   "TC": false,
+   "RD": true,
+   "RA": true,
+   "AD": false,
+   "CD": false,
+   "Question": [
+    {
+     "name": "shop.fir-demo.com",
+     "type": 28
+    }
+   ],
+   "Answer": [
+    {
+     "name": "shop.fir-demo.com",
+     "type": 5,
+     "data": "customers.hostbusters-saas.com.",
+     "TTL": 300
+    }
+   ],
+   "Authority": [
+    {
+     "name": "hostbusters-saas.com",
+     "type": 6,
+     "TTL": 300,
+     "data": "ns1.hostbusters-saas.com. hostmaster.hostbusters-saas.com. 2026120501 7200 3600 1209600 300"
+    }
+   ]
+  },
+  "fir-demo.com NS": {
+   "Status": 0,
+   "TC": false,
+   "RD": true,
+   "RA": true,
+   "AD": false,
+   "CD": false,
+   "Question": [
+    {
+     "name": "fir-demo.com",
+     "type": 2
+    }
+   ],
+   "Answer": [
+    {
+     "name": "fir-demo.com",
+     "type": 2,
+     "data": "ns1.fir-demo.com.",
+     "TTL": 300
+    },
+    {
+     "name": "fir-demo.com",
+     "type": 2,
+     "data": "ns2.fir-demo.com.",
+     "TTL": 300
+    }
+   ]
+  },
+  "ginkgo-demo.com A": {
+   "Status": 0,
+   "TC": false,
+   "RD": true,
+   "RA": true,
+   "AD": false,
+   "CD": false,
+   "Question": [
+    {
+     "name": "ginkgo-demo.com",
+     "type": 1
+    }
+   ],
+   "Answer": [
+    {
+     "name": "ginkgo-demo.com",
+     "type": 1,
+     "data": "162.159.140.10",
+     "TTL": 300
+    }
+   ]
+  },
+  "ginkgo-demo.com AAAA": {
+   "Status": 0,
+   "TC": false,
+   "RD": true,
+   "RA": true,
+   "AD": false,
+   "CD": false,
+   "Question": [
+    {
+     "name": "ginkgo-demo.com",
+     "type": 28
+    }
+   ],
+   "Authority": [
+    {
+     "name": "ginkgo-demo.com",
+     "type": 6,
+     "TTL": 300,
+     "data": "ns1.ginkgo-demo.com. hostmaster.ginkgo-demo.com. 2026120501 7200 3600 1209600 300"
+    }
+   ]
+  },
+  "ginkgo-demo.com NS": {
+   "Status": 0,
+   "TC": false,
+   "RD": true,
+   "RA": true,
+   "AD": false,
+   "CD": false,
+   "Question": [
+    {
+     "name": "ginkgo-demo.com",
+     "type": 2
+    }
+   ],
+   "Answer": [
+    {
+     "name": "ginkgo-demo.com",
+     "type": 2,
+     "data": "ns1.ginkgo-demo.com.",
+     "TTL": 300
+    },
+    {
+     "name": "ginkgo-demo.com",
+     "type": 2,
+     "data": "ns2.ginkgo-demo.com.",
+     "TTL": 300
+    }
+   ]
+  },
+  "www.hazel-demo.com A": {
+   "Status": 0,
+   "TC": false,
+   "RD": true,
+   "RA": true,
+   "AD": false,
+   "CD": false,
+   "Question": [
+    {
+     "name": "www.hazel-demo.com",
+     "type": 1
+    }
+   ],
+   "Answer": [
+    {
+     "name": "www.hazel-demo.com",
+     "type": 1,
+     "data": "23.45.137.206",
+     "TTL": 300
+    }
+   ]
+  },
+  "www.hazel-demo.com AAAA": {
+   "Status": 0,
+   "TC": false,
+   "RD": true,
+   "RA": true,
+   "AD": false,
+   "CD": false,
+   "Question": [
+    {
+     "name": "www.hazel-demo.com",
+     "type": 28
+    }
+   ],
+   "Authority": [
+    {
+     "name": "hazel-demo.com",
+     "type": 6,
+     "TTL": 300,
+     "data": "ns1.hazel-demo.com. hostmaster.hazel-demo.com. 2026120501 7200 3600 1209600 300"
+    }
+   ]
+  },
+  "hazel-demo.com NS": {
+   "Status": 0,
+   "TC": false,
+   "RD": true,
+   "RA": true,
+   "AD": false,
+   "CD": false,
+   "Question": [
+    {
+     "name": "hazel-demo.com",
+     "type": 2
+    }
+   ],
+   "Answer": [
+    {
+     "name": "hazel-demo.com",
+     "type": 2,
+     "data": "ns1.hazel-demo.com.",
+     "TTL": 300
+    },
+    {
+     "name": "hazel-demo.com",
+     "type": 2,
+     "data": "ns2.hazel-demo.com.",
+     "TTL": 300
+    }
+   ]
+  },
+  "www.juniper-demo.com A": {
+   "Status": 0,
+   "TC": false,
+   "RD": true,
+   "RA": true,
+   "AD": false,
+   "CD": false,
+   "Question": [
+    {
+     "name": "www.juniper-demo.com",
+     "type": 1
+    }
+   ],
+   "Answer": [
+    {
+     "name": "www.juniper-demo.com",
+     "type": 1,
+     "data": "104.16.20.30",
+     "TTL": 300
+    }
+   ]
+  },
+  "www.juniper-demo.com AAAA": {
+   "Status": 0,
+   "TC": false,
+   "RD": true,
+   "RA": true,
+   "AD": false,
+   "CD": false,
+   "Question": [
+    {
+     "name": "www.juniper-demo.com",
+     "type": 28
+    }
+   ],
+   "Authority": [
+    {
+     "name": "juniper-demo.com",
+     "type": 6,
+     "TTL": 300,
+     "data": "ns1.juniper-demo.com. hostmaster.juniper-demo.com. 2026120501 7200 3600 1209600 300"
+    }
+   ]
+  },
+  "juniper-demo.com NS": {
+   "Status": 0,
+   "TC": false,
+   "RD": true,
+   "RA": true,
+   "AD": false,
+   "CD": false,
+   "Question": [
+    {
+     "name": "juniper-demo.com",
+     "type": 2
+    }
+   ],
+   "Answer": [
+    {
+     "name": "juniper-demo.com",
+     "type": 2,
+     "data": "ns1.juniper-demo.com.",
+     "TTL": 300
+    },
+    {
+     "name": "juniper-demo.com",
+     "type": 2,
+     "data": "ns2.juniper-demo.com.",
+     "TTL": 300
+    }
+   ]
+  },
+  "shop.larch-demo.com A": {
+   "Status": 3,
+   "TC": false,
+   "RD": true,
+   "RA": true,
+   "AD": false,
+   "CD": false,
+   "Question": [
+    {
+     "name": "shop.larch-demo.com",
+     "type": 1
+    }
+   ],
+   "Answer": [
+    {
+     "name": "shop.larch-demo.com",
+     "type": 5,
+     "data": "cust-4821.oldhost-saas.net.",
+     "TTL": 300
+    }
+   ],
+   "Authority": [
+    {
+     "name": "oldhost-saas.net",
+     "type": 6,
+     "TTL": 300,
+     "data": "ns1.oldhost-saas.net. hostmaster.oldhost-saas.net. 2026120501 7200 3600 1209600 300"
+    }
+   ]
+  },
+  "shop.larch-demo.com AAAA": {
+   "Status": 3,
+   "TC": false,
+   "RD": true,
+   "RA": true,
+   "AD": false,
+   "CD": false,
+   "Question": [
+    {
+     "name": "shop.larch-demo.com",
+     "type": 28
+    }
+   ],
+   "Answer": [
+    {
+     "name": "shop.larch-demo.com",
+     "type": 5,
+     "data": "cust-4821.oldhost-saas.net.",
+     "TTL": 300
+    }
+   ],
+   "Authority": [
+    {
+     "name": "oldhost-saas.net",
+     "type": 6,
+     "TTL": 300,
+     "data": "ns1.oldhost-saas.net. hostmaster.oldhost-saas.net. 2026120501 7200 3600 1209600 300"
+    }
+   ]
+  },
+  "larch-demo.com NS": {
+   "Status": 0,
+   "TC": false,
+   "RD": true,
+   "RA": true,
+   "AD": false,
+   "CD": false,
+   "Question": [
+    {
+     "name": "larch-demo.com",
+     "type": 2
+    }
+   ],
+   "Answer": [
+    {
+     "name": "larch-demo.com",
+     "type": 2,
+     "data": "ns1.larch-demo.com.",
+     "TTL": 300
+    },
+    {
+     "name": "larch-demo.com",
+     "type": 2,
+     "data": "ns2.larch-demo.com.",
+     "TTL": 300
+    }
+   ]
+  },
+  "old.maple-demo.com A": {
+   "Status": 3,
+   "TC": false,
+   "RD": true,
+   "RA": true,
+   "AD": false,
+   "CD": false,
+   "Question": [
+    {
+     "name": "old.maple-demo.com",
+     "type": 1
+    }
+   ],
+   "Authority": [
+    {
+     "name": "maple-demo.com",
+     "type": 6,
+     "TTL": 300,
+     "data": "ns1.maple-demo.com. hostmaster.maple-demo.com. 2026120501 7200 3600 1209600 300"
+    }
+   ]
+  },
+  "old.maple-demo.com AAAA": {
+   "Status": 3,
+   "TC": false,
+   "RD": true,
+   "RA": true,
+   "AD": false,
+   "CD": false,
+   "Question": [
+    {
+     "name": "old.maple-demo.com",
+     "type": 28
+    }
+   ],
+   "Authority": [
+    {
+     "name": "maple-demo.com",
+     "type": 6,
+     "TTL": 300,
+     "data": "ns1.maple-demo.com. hostmaster.maple-demo.com. 2026120501 7200 3600 1209600 300"
+    }
+   ]
+  },
+  "maple-demo.com NS": {
+   "Status": 0,
+   "TC": false,
+   "RD": true,
+   "RA": true,
+   "AD": false,
+   "CD": false,
+   "Question": [
+    {
+     "name": "maple-demo.com",
+     "type": 2
+    }
+   ],
+   "Answer": [
+    {
+     "name": "maple-demo.com",
+     "type": 2,
+     "data": "ns1.maple-demo.com.",
+     "TTL": 300
+    },
+    {
+     "name": "maple-demo.com",
+     "type": 2,
+     "data": "ns2.maple-demo.com.",
+     "TTL": 300
+    }
+   ]
+  },
+  "new.oak-demo.com A": {
+   "Status": 0,
+   "TC": false,
+   "RD": true,
+   "RA": true,
+   "AD": false,
+   "CD": false,
+   "Question": [
+    {
+     "name": "new.oak-demo.com",
+     "type": 1
+    }
+   ],
+   "Authority": [
+    {
+     "name": "oak-demo.com",
+     "type": 6,
+     "TTL": 300,
+     "data": "ns1.oak-demo.com. hostmaster.oak-demo.com. 2026120501 7200 3600 1209600 300"
+    }
+   ]
+  },
+  "new.oak-demo.com AAAA": {
+   "Status": 0,
+   "TC": false,
+   "RD": true,
+   "RA": true,
+   "AD": false,
+   "CD": false,
+   "Question": [
+    {
+     "name": "new.oak-demo.com",
+     "type": 28
+    }
+   ],
+   "Authority": [
+    {
+     "name": "oak-demo.com",
+     "type": 6,
+     "TTL": 300,
+     "data": "ns1.oak-demo.com. hostmaster.oak-demo.com. 2026120501 7200 3600 1209600 300"
+    }
+   ]
+  },
+  "oak-demo.com NS": {
+   "Status": 0,
+   "TC": false,
+   "RD": true,
+   "RA": true,
+   "AD": false,
+   "CD": false,
+   "Question": [
+    {
+     "name": "oak-demo.com",
+     "type": 2
+    }
+   ],
+   "Answer": [
+    {
+     "name": "oak-demo.com",
+     "type": 2,
+     "data": "ns1.oak-demo.com.",
+     "TTL": 300
+    },
+    {
+     "name": "oak-demo.com",
+     "type": 2,
+     "data": "ns2.oak-demo.com.",
+     "TTL": 300
+    }
+   ]
+  },
+  "www.pine-demo.com A": {
+   "Status": 0,
+   "TC": false,
+   "RD": true,
+   "RA": true,
+   "AD": false,
+   "CD": false,
+   "Question": [
+    {
+     "name": "www.pine-demo.com",
+     "type": 1
+    }
+   ],
+   "Answer": [
+    {
+     "name": "www.pine-demo.com",
+     "type": 5,
+     "data": "customers.hostbusters-saas.com.",
+     "TTL": 300
+    },
+    {
+     "name": "customers.hostbusters-saas.com",
+     "type": 1,
+     "data": "104.16.5.5",
+     "TTL": 300
+    }
+   ]
+  },
+  "www.pine-demo.com AAAA": {
+   "Status": 0,
+   "TC": false,
+   "RD": true,
+   "RA": true,
+   "AD": false,
+   "CD": false,
+   "Question": [
+    {
+     "name": "www.pine-demo.com",
+     "type": 28
+    }
+   ],
+   "Answer": [
+    {
+     "name": "www.pine-demo.com",
+     "type": 5,
+     "data": "customers.hostbusters-saas.com.",
+     "TTL": 300
+    }
+   ],
+   "Authority": [
+    {
+     "name": "hostbusters-saas.com",
+     "type": 6,
+     "TTL": 300,
+     "data": "ns1.hostbusters-saas.com. hostmaster.hostbusters-saas.com. 2026120501 7200 3600 1209600 300"
+    }
+   ]
+  },
+  "pine-demo.com NS": {
+   "Status": 0,
+   "TC": false,
+   "RD": true,
+   "RA": true,
+   "AD": false,
+   "CD": false,
+   "Question": [
+    {
+     "name": "pine-demo.com",
+     "type": 2
+    }
+   ],
+   "Answer": [
+    {
+     "name": "pine-demo.com",
+     "type": 2,
+     "data": "ns1.pine-demo.com.",
+     "TTL": 300
+    },
+    {
+     "name": "pine-demo.com",
+     "type": 2,
+     "data": "ns2.pine-demo.com.",
+     "TTL": 300
+    }
+   ]
+  },
+  "www.spruce-demo.com A": {
+   "Status": 2,
+   "TC": false,
+   "RD": true,
+   "RA": true,
+   "AD": false,
+   "CD": false,
+   "Question": [
+    {
+     "name": "www.spruce-demo.com",
+     "type": 1
+    }
+   ],
+   "Comment": [
+    "EDE(22): No Reachable Authority for spruce-demo.com."
+   ]
+  },
+  "www.spruce-demo.com AAAA": {
+   "Status": 2,
+   "TC": false,
+   "RD": true,
+   "RA": true,
+   "AD": false,
+   "CD": false,
+   "Question": [
+    {
+     "name": "www.spruce-demo.com",
+     "type": 28
+    }
+   ]
+  },
+  "spruce-demo.com NS": {
+   "Status": 0,
+   "TC": false,
+   "RD": true,
+   "RA": true,
+   "AD": false,
+   "CD": false,
+   "Question": [
+    {
+     "name": "spruce-demo.com",
+     "type": 2
+    }
+   ],
+   "Answer": [
+    {
+     "name": "spruce-demo.com",
+     "type": 2,
+     "data": "ns1.spruce-demo.com.",
+     "TTL": 300
+    },
+    {
+     "name": "spruce-demo.com",
+     "type": 2,
+     "data": "ns2.spruce-demo.com.",
+     "TTL": 300
+    }
+   ]
+  }
+ }
+}

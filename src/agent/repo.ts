@@ -557,3 +557,12 @@ function snapshot(row: HostnameRow): RowSnapshot {
     keptUntil: row.keptUntil
   };
 }
+
+/**
+ * Demo seed only (src/seed/demo.ts): backdates not_routing_since so the
+ * suspect case exists without waiting 7 days. A field, not a state; no
+ * other code calls this.
+ */
+export function seedNotRoutingSince(db: Db, id: number, at: number): void {
+  db.exec("UPDATE hostnames SET not_routing_since = ? WHERE id = ?", at, id);
+}

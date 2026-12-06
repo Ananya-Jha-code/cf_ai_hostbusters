@@ -632,6 +632,8 @@ Each milestone leaves a working, submittable project.
 
 Milestone 2 also includes a hand-written DoH fixture for a CNAME chain that ends in NXDOMAIN, labelled synthetic. Spike A did not record this case (`spikes/README.md`).
 
+**Demo seed.** `src/seed/demo.ts` has 14 made-up hostnames that cover every class (`healthy` by CNAME, apex IP and "cannot tell"; `drifted` by CNAME elsewhere and NXDOMAIN; `captive` by CNAME and apex IP; `abandoned` by address elsewhere, "cannot tell" and a CNAME to a name that does not exist; `suspect`; `watching`) plus one DNS error. Their DNS answers are a synthetic fixture, `tests/fixtures/doh/seed.json`. The `suspect` row needs `not_routing_since` ten days in the past, which only the seed sets (a field, not a state). The Milestone 2 end-to-end test sweeps the seed twice through the real Worker and REST API with no AI binding: every row gets its expected class from its expected rule, and the second sweep writes no state-change events. Against live DNS the seed names do not resolve as described; a live seed waits for a test domain.
+
 Milestone 2 also validates `apex_ips` with `parseCidr` when settings are saved, and validates the Cloudflare ranges list when it is fetched or bundled. A bad entry makes `routesToUs` throw, which fails every check.
 
 Milestone 6 re-runs a few hostname normalization cases in the Workers runtime (punycode, IPv4 shorthand, an invalid `xn--` label, a soft hyphen). Unit tests exercise Node's `URL` parser, and normalization depends on workerd's behaving the same way.
