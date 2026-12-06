@@ -1,5 +1,11 @@
 import { createAI } from "agents/models/ai-sdk";
-import { routeAgentRequest, type Connection, type Schedule } from "agents";
+import {
+  routeAgentRequest,
+  type Connection,
+  type Schedule,
+  type WSMessage
+} from "agents";
+import { admitChatFrame, WIRE } from "./ai/gate";
 import { getSchedulePrompt, scheduleSchema } from "agents/schedule";
 import { AIChatAgent, type OnChatMessageOptions } from "@cloudflare/ai-chat";
 import {
@@ -83,6 +89,52 @@ export class SweepAgent extends AIChatAgent<Env> {
     // `ctx` is used here: `this` does not exist before super().
     migrate(storageDb(ctx.storage));
     super(ctx, env);
+    this.gateChatFrames();
+  }
+
+  /**
+   * DESIGN §15: every WebSocket text frame passes `admitChatFrame` before
+   * the chat SDK sees it, so the model only ever sees history the server
+   * stored. The SDK installs its own `onMessage` on the instance in its
+   * constructor; this wraps that one, so it runs first.
+   */
+  private gateChatFrames(): void {
+    const sdkOnMessage = this.onMessage;
+    this.onMessage = async (connection: Connection, message: WSMessage) => {
+      if (typeof message !== "string") return sdkOnMessage(connection, message);
+      const decision = admitChatFrame(message, this.messages);
+      switch (decision.action) {
+        case "pass":
+          return sdkOnMessage(connection, message);
+        case "rewrite":
+          return sdkOnMessage(connection, decision.frame);
+        case "refuse":
+          // End the browser's pending request, then send it the stored
+          // history so its local copy drops the refused message.
+          connection.send(
+            JSON.stringify({
+              type: WIRE.USE_CHAT_RESPONSE,
+              id: decision.id,
+              body: `Message not accepted: ${decision.reason}.`,
+              done: true,
+              error: true,
+              outcome: "error"
+            })
+          );
+          this.resyncChat(connection);
+          return;
+        case "drop":
+          this.resyncChat(connection);
+          return;
+      }
+    };
+  }
+
+  /** Sends the stored chat history to one connection. */
+  private resyncChat(connection: Connection): void {
+    connection.send(
+      JSON.stringify({ type: WIRE.CHAT_MESSAGES, messages: this.messages })
+    );
   }
 
   /**

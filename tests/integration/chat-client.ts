@@ -18,10 +18,14 @@ export type ChatClient = {
   /** Every frame received so far, parsed. */
   frames: Frame[];
   send(frame: unknown): void;
+  /** Resolves with the first frame from now on that matches. */
+  waitFor(match: (f: Frame) => boolean, timeoutMs?: number): Promise<Frame>;
   /** Resolves with the response frames for `id`, ending with `done`. */
   response(id: string, timeoutMs?: number): Promise<Frame[]>;
   /** Replaces the agent's model for as long as the instance lives. */
   useModel(model: LanguageModel): Promise<void>;
+  /** The chat history as the agent stores it. */
+  storedMessages(): Promise<{ id: string; role: string; parts: unknown[] }[]>;
   close(): void;
 };
 
@@ -44,6 +48,7 @@ export async function openChat(): Promise<ChatClient> {
     for (const w of waiters) w();
   });
   ws.accept();
+  const stub = () => env.SweepAgent.get(env.SweepAgent.idFromName(visitorId));
 
   return {
     visitorId,
@@ -51,6 +56,23 @@ export async function openChat(): Promise<ChatClient> {
     ws,
     frames,
     send: (frame) => ws.send(JSON.stringify(frame)),
+    waitFor: (match, timeoutMs = 5000) =>
+      new Promise((resolve, reject) => {
+        const from = frames.length;
+        const check = () => {
+          const hit = frames.slice(from).find(match);
+          if (hit) {
+            waiters.delete(check);
+            clearTimeout(timer);
+            resolve(hit);
+          }
+        };
+        const timer = setTimeout(() => {
+          waiters.delete(check);
+          reject(new Error(`no matching frame in ${timeoutMs} ms`));
+        }, timeoutMs);
+        waiters.add(check);
+      }),
     response: (id, timeoutMs = 5000) =>
       new Promise((resolve, reject) => {
         const check = () => {
@@ -71,11 +93,15 @@ export async function openChat(): Promise<ChatClient> {
         check();
       }),
     useModel: async (model) => {
-      const stub = env.SweepAgent.get(env.SweepAgent.idFromName(visitorId));
-      await runInDurableObject(stub, (agent: SweepAgent) => {
+      await runInDurableObject(stub(), (agent: SweepAgent) => {
         agent.chatModel = () => model;
       });
     },
+    storedMessages: () =>
+      runInDurableObject(stub(), (agent: SweepAgent) =>
+        // A plain copy: the instance's objects stay inside the object.
+        JSON.parse(JSON.stringify(agent.messages))
+      ),
     close: () => ws.close()
   };
 }

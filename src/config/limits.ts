@@ -66,6 +66,10 @@ export const DEMO_GRACE_MS = 60 * SECOND;
 
 // §15: the chat model (Workers AI, function calling, 24,000-token context).
 export const CHAT_MODEL_ID = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+/** One user message, in characters (about 500 tokens). */
+export const CHAT_MESSAGE_MAX_CHARS = 2000;
+/** Message and request ids from the browser. */
+export const CHAT_MESSAGE_ID_MAX_CHARS = 128;
 
 // §17: rate limits per visitor, so the Worker is not a DNS scanner.
 export const RATE_LIMIT_CHECK_REQUESTS = {
