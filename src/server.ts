@@ -10,8 +10,29 @@ import {
   tool
 } from "ai";
 import { z } from "zod";
+import {
+  findStuckChecks,
+  getCheckInputs,
+  recordCheck,
+  type CheckRecordInput,
+  type RecordOutcome
+} from "./agent/checks";
 import { storageDb } from "./agent/db";
+import { getHostname, getSettings, bumpGeneration } from "./agent/repo";
 import { migrate } from "./agent/schema";
+import { checkInstanceId, dnsErrorRetryDelayMs } from "./core/check-plan";
+import { isAlreadyExistsError } from "./core/errors";
+import type { CheckParams } from "./workflows/check";
+
+export { CheckWorkflow } from "./workflows/check";
+
+export type RequestCheckResult =
+  | {
+      status: "started" | "already-running" | "start-failed";
+      generation: number;
+      instanceId: string;
+    }
+  | { status: "not-found" | "not-checkable" | "no-settings" };
 
 export class SweepAgent extends AIChatAgent<Env> {
   maxPersistedMessages = 100;
@@ -23,6 +44,100 @@ export class SweepAgent extends AIChatAgent<Env> {
     // `ctx` is used here: `this` does not exist before super().
     migrate(storageDb(ctx.storage));
     super(ctx, env);
+  }
+
+  private get db() {
+    return storageDb(this.ctx.storage);
+  }
+
+  // ---- Checks (DESIGN §14). RPC for CheckWorkflow and the REST layer.
+
+  /**
+   * Starts a check: a new generation (compare-and-set), then a
+   * CheckWorkflow run with the instance id for that generation. A release
+   * in flight owns its row, and a released row is never checked again.
+   * If the run fails to start, the generation is already bumped, so the
+   * stuck-check reconcile requests it again later.
+   */
+  async requestCheck(
+    hostnameId: number,
+    options: { sweepId?: number | null } = {}
+  ): Promise<RequestCheckResult> {
+    const db = this.db;
+    const now = Date.now();
+    const prepared = db.transaction(() => {
+      const row = getHostname(db, hostnameId);
+      if (row === null) return { status: "not-found" } as const;
+      if (row.state === "releasing" || row.state === "released")
+        return { status: "not-checkable" } as const;
+      if (getSettings(db) === null) return { status: "no-settings" } as const;
+      const generation = bumpGeneration(db, row.id, row.generation, now);
+      if (generation === null) return { status: "not-checkable" } as const;
+      return { status: "bumped", generation } as const;
+    });
+    if (prepared.status !== "bumped") return prepared;
+
+    const { generation } = prepared;
+    const instanceId = checkInstanceId(this.name, hostnameId, generation);
+    try {
+      await this.runWorkflow<CheckParams>(
+        "CHECK_WORKFLOW",
+        { hostnameId, generation, sweepId: options.sweepId ?? null },
+        { id: instanceId }
+      );
+      return { status: "started", generation, instanceId };
+    } catch (e) {
+      if (isAlreadyExistsError(e))
+        return { status: "already-running", generation, instanceId };
+      console.error("CheckWorkflow did not start", { hostnameId, generation });
+      return { status: "start-failed", generation, instanceId };
+    }
+  }
+
+  /** CheckWorkflow load step. */
+  getInputs(
+    hostnameId: number,
+    generation: number
+  ): { hostname: string } | null {
+    return getCheckInputs(this.db, hostnameId, generation);
+  }
+
+  /** CheckWorkflow record step. A DNS error schedules a retry (§14 cadence). */
+  async recordCheck(input: CheckRecordInput): Promise<RecordOutcome> {
+    const result = recordCheck(this.db, input, Date.now());
+    if (result.status === "recorded" && result.outcome === "dns_error") {
+      const delay = dnsErrorRetryDelayMs(result.consecutiveDnsErrors);
+      if (delay !== null) {
+        await this.schedule(delay / 1000, "retryCheck", {
+          hostnameId: input.hostnameId,
+          generation: input.generation
+        });
+      }
+    }
+    return result;
+  }
+
+  /** Scheduled after a DNS error. Skipped if a newer check was requested since. */
+  async retryCheck(payload: {
+    hostnameId: number;
+    generation: number;
+  }): Promise<void> {
+    const row = getHostname(this.db, payload.hostnameId);
+    if (row === null || row.generation !== payload.generation) return;
+    await this.requestCheck(payload.hostnameId);
+  }
+
+  /** §14 reconcile: re-request checks stuck for over 5 minutes. */
+  async reconcileStuckChecks(): Promise<
+    { id: number; generation: number; status: RequestCheckResult["status"] }[]
+  > {
+    const stuck = findStuckChecks(this.db, Date.now());
+    const results = [];
+    for (const s of stuck) {
+      const r = await this.requestCheck(s.id);
+      results.push({ id: s.id, generation: s.generation, status: r.status });
+    }
+    return results;
   }
 
   async onChatMessage(_onFinish: unknown, options?: OnChatMessageOptions) {

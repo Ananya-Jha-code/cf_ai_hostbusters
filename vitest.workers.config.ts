@@ -19,6 +19,12 @@ export default defineConfig({
         compatibilityFlags: ["nodejs_compat"],
         durableObjects: {
           SweepAgent: { className: "SweepAgent", useSQLite: true }
+        },
+        workflows: {
+          CHECK_WORKFLOW: {
+            name: "hostbusters-check",
+            className: "CheckWorkflow"
+          }
         }
       }
     })

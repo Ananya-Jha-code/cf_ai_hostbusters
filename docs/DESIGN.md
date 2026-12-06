@@ -205,11 +205,11 @@ interface Inventory {
 
 **SweepAgent** (extends `AIChatAgent` [15]), one per visitor.
 
-- Its name is derived on the server from the signed visitor cookie (HMAC, secret in env). The router ignores any agent name the client sends and returns 403 on a mismatch.
+- Its name is derived on the server from the signed visitor cookie (HMAC, secret in env). The router ignores any agent name the client sends and returns 403 on a mismatch. The name is also the prefix of every `CheckWorkflow` instance id (section 14), so it starts with a fixed letter and uses only letters, digits, `-` and `_`; a bare base64url value could start with `-`, which Workflows refuses.
 - It is always addressed by name, never by a raw Durable Object id. Workflow callbacks find the originating agent again with `getAgentByName(...)`, and since agents 0.25 a raw id from `newUniqueId()` or `idFromString()` fails its first RPC.
 - Class names must survive bundling. The SDK routes workflow callbacks by `constructor.name`. Spike C found that the Vite build (vite 8.4.1, rolldown 1.3.4) emits `var SweepAgent = class extends AIChatAgent`, so `constructor.name` is `"SweepAgent"`. That works because the worker bundle is not minified, not because of `keepNames`, which nothing sets (`agents/vite` included). Check again once `SweepAgent` has `@callable` methods, because the decorator transform rewrites the class. If minification is ever turned on, set `keepNames`.
 - It owns settings, hostname rows, checks, sweeps, events and chat history.
-- RPC for workflows: `getInputs`, `recordCheck`, `recordDnsError`, `beginRelease`, `recordRelease`, `recordReleaseFailure`.
+- RPC for workflows: `getInputs`, `recordCheck` (evidence or a DNS error), `beginRelease`, `recordRelease`, `recordReleaseFailure`. For the REST layer and reconcile: `requestCheck`, `reconcileStuckChecks`. Scheduled: `retryCheck`.
 - `@callable` for the browser: `approveRelease(id, etag)`, `cancelRelease(id, etag)`, `keep(id, etag, until)`.
 
 ## 10. SQL (SweepAgent SQLite)
@@ -267,21 +267,21 @@ Limits live in `src/config/limits.ts`: 200 hostnames per visitor, 30 stored chec
 
 All routes are under `/api/v1` and scoped to the cookie's visitor. State-changing requests require a same-origin `Origin` header.
 
-| Method   | Path                               | Notes                                                                                                                                                                      |
-| -------- | ---------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| GET, PUT | `/settings`                        | Target, apex IPs, grace periods. `PUT` needs `If-Match`; 409 while any row is `releasing`; else resets class and `approved` rows to `unknown`                              |
-| POST     | `/hostnames:import`                | Up to 200 rows: `hostname`, optional `customer_ref`, `customer_status`. Upsert by hostname; a repeat import changes nothing that is already equal. Per-row results (below) |
-| GET      | `/hostnames?state&limit&cursor`    | `{ items, next_cursor }`. Cursor is opaque                                                                                                                                 |
-| GET      | `/hostnames/{id}`                  | `ETag: "<id>.<version>"`. `If-None-Match` gives 304                                                                                                                        |
-| GET      | `/hostnames/{id}/checks`           | Cursor paged, with a diff against the previous check                                                                                                                       |
-| GET      | `/hostnames/{id}/events`           | Cursor paged                                                                                                                                                               |
-| PATCH    | `/hostnames/{id}`                  | Change `customer_status` or `customer_ref`. `If-Match` required                                                                                                            |
-| POST     | `/hostnames/{id}/check`            | Request one check. 202                                                                                                                                                     |
-| PUT      | `/hostnames/{id}/release-approval` | Approve. `If-Match` required (428 if missing, 412 if stale). Rejected unless the state is releasable                                                                       |
-| DELETE   | `/hostnames/{id}/release-approval` | Cancel during grace                                                                                                                                                        |
-| PUT      | `/hostnames/{id}/keep`             | Body: `until`. `If-Match` required                                                                                                                                         |
-| POST     | `/sweeps`                          | Start a sweep. 202 with the sweep id                                                                                                                                       |
-| GET      | `/sweeps/{id}`                     | Progress and counts by class                                                                                                                                               |
+| Method   | Path                               | Notes                                                                                                                                                                                                                                             |
+| -------- | ---------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| GET, PUT | `/settings`                        | Target, apex IPs, grace periods. `PUT` needs `If-Match`; 409 while any row is `releasing`; else resets class and `approved` rows to `unknown`, and bumps the generation of every live row so a check in flight under the old settings is rejected |
+| POST     | `/hostnames:import`                | Up to 200 rows: `hostname`, optional `customer_ref`, `customer_status`. Upsert by hostname; a repeat import changes nothing that is already equal. Per-row results (below)                                                                        |
+| GET      | `/hostnames?state&limit&cursor`    | `{ items, next_cursor }`. Cursor is opaque                                                                                                                                                                                                        |
+| GET      | `/hostnames/{id}`                  | `ETag: "<id>.<version>"`. `If-None-Match` gives 304                                                                                                                                                                                               |
+| GET      | `/hostnames/{id}/checks`           | Cursor paged, with a diff against the previous check                                                                                                                                                                                              |
+| GET      | `/hostnames/{id}/events`           | Cursor paged                                                                                                                                                                                                                                      |
+| PATCH    | `/hostnames/{id}`                  | Change `customer_status` or `customer_ref`. `If-Match` required                                                                                                                                                                                   |
+| POST     | `/hostnames/{id}/check`            | Request one check. 202                                                                                                                                                                                                                            |
+| PUT      | `/hostnames/{id}/release-approval` | Approve. `If-Match` required (428 if missing, 412 if stale). Rejected unless the state is releasable                                                                                                                                              |
+| DELETE   | `/hostnames/{id}/release-approval` | Cancel during grace                                                                                                                                                                                                                               |
+| PUT      | `/hostnames/{id}/keep`             | Body: `until`. `If-Match` required                                                                                                                                                                                                                |
+| POST     | `/sweeps`                          | Start a sweep. 202 with the sweep id                                                                                                                                                                                                              |
+| GET      | `/sweeps/{id}`                     | Progress and counts by class                                                                                                                                                                                                                      |
 
 **Import** (`src/agent/import.ts`) applies a request in one transaction and returns a result for every row: `created`, `updated` or `unchanged` with the row id, or refused with `invalid-row`, `invalid-hostname` (with the normalization refusal), `duplicate-in-request` (the same normalized hostname twice), `not-allowed` or `quota-exceeded`. One refused row does not stop the others. More than 200 rows refuses the whole request. A new hostname becomes an `unknown` row through the create transition, with its event, and defaults to customer status `unknown`. For a live row, an omitted field is left alone, `customer_ref: null` clears it, and only differing fields are written, with the same effect as `PATCH` (section 10). `customer_ref` is at most 128 characters with no control or invisible characters. The quota counts live rows; an update at the quota is allowed.
 
@@ -421,14 +421,28 @@ Duplicate-start detection lives in one helper, `isAlreadyExistsError(e)`, which 
 
 **Run status.** We do not rely on `cf_agents_workflows.status`. In agents 0.34.1 it stays `queued` after a run completes unless the workflow calls `step.reportComplete()`, which our workflows do not call. Our check rows (and, for releases, the hostname state) are the record of truth for whether a run did its work; reconcile reads those, not the SDK's tracking table.
 
-| Step       | Does                                                                      | Safe to run twice because                                    |
-| ---------- | ------------------------------------------------------------------------- | ------------------------------------------------------------ |
-| `load`     | `getInputs`; exits if the row is gone, released, or the generation is old | Read only                                                    |
-| `collect`  | Evidence from section 12                                                  | Read only; step result is cached by name                     |
-| `evaluate` | Pure rules and `classify`                                                 | Deterministic                                                |
-| `record`   | `recordCheck(id, generation, evidence, findings, class)`                  | `UNIQUE (hostname_id, generation)` plus the generation guard |
+The workflow only collects evidence. Classification happens in `recordCheck`, inside its transaction, against the row and settings as stored at that moment. So the class always uses current inputs (a customer status or setting changed while the run was collecting is taken into account), and the generation guard only has to vouch for the evidence: that it was collected for the check that is current now.
 
-`recordCheck` sets `not_routing_since` when routing is `no` and the field is missing, so a row left inconsistent (which `classify` treats as `watching`) is repaired by the next check.
+| Step      | Does                                                                                                             | Safe to run twice because                                                                                           |
+| --------- | ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `load`    | `getInputs`: the hostname; exits if the row is gone, released, or the generation is old                          | Read only                                                                                                           |
+| `collect` | Evidence from section 12 (one retry, for unexpected errors only: DNS failures come back as a `dns_error` result) | Read only; the step result is stored by name, so a replay reuses it                                                 |
+| `record`  | `recordCheck(hostnameId, generation, sweepId, times, evidence)`                                                  | The generation guard, then `UNIQUE (hostname_id, generation)`: a second call returns `duplicate` and writes nothing |
+
+**`recordCheck`** (`src/agent/checks.ts`) runs in one transaction:
+
+1. Generation guard: the row exists, is not released, and is on this generation. Otherwise `stale`, and nothing is written. No settings: nothing is written either.
+2. Evidence: `evaluate()` (section 13) with the stored customer status, `not_routing_since` and settings, and the nameservers of the last evidence check. A DNS error: `dnsErrorFindings()` with the count after this error.
+3. Insert the check. A duplicate for this generation returns `duplicate`, and nothing else happens.
+4. Set `routes_to_us`, `not_routing_since`, `consecutive_dns_errors` (0 after evidence, plus one after an error) and `last_checked_at`. A DNS error keeps the previous routing answer.
+5. Evidence only: `transition()` to the new class, with the check id. A DNS error never changes state (section 13). A `kept` or `releasing` row keeps its state; its evidence is still stored. Any other refused transition throws and rolls back the whole transaction.
+6. Prune old checks (section 10).
+
+Because the class is computed from the stored `not_routing_since`, a row left inconsistent (which `classify` treats as `watching`) is repaired by the next check.
+
+**`requestCheck`** bumps the generation (compare-and-set) and starts a run with that generation's instance id. It refuses `releasing` and `released` rows (a release in flight owns its row) and a visitor with no settings; `kept` rows can be checked. If the run fails to start, the generation is already bumped, so the stuck-check reconcile requests it again. After a DNS error, `recordCheck`'s caller schedules `retryCheck` at 1 m, 5 m or 15 m by the error count; it is skipped if a newer check was requested in the meantime.
+
+**Instance ids** must match the Workflows rules: at most 100 characters, `^[a-zA-Z0-9_][a-zA-Z0-9-_]*$`. `checkInstanceId` refuses anything else, so visitor ids (section 9) use only those characters and start with a fixed letter.
 
 ### ReleaseWorkflow
 
@@ -515,7 +529,7 @@ System prompt rules, versioned in `src/ai/prompts/system.v1.ts`:
 
 Enforced by the server whatever the model outputs:
 
-1. Only `classify` assigns a class, and only `transition` changes state.
+1. Only `classify` assigns a class, and only `transition` changes state. Both run inside `recordCheck`'s transaction, against the row as stored then; the workflow only collects evidence.
 2. Nothing is released without an approval by the user actor for that hostname and generation.
 3. A `drifted` hostname, meaning one whose customer is `active`, is never releasable.
 4. Every release is preceded by a fresh, uncached check, and is cancelled if the class is no longer releasable.
