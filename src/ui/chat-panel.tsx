@@ -1,0 +1,327 @@
+// The chat panel (DESIGN §15). Text only: the server refuses anything
+// else (src/ai/gate.ts), so there is no attachment input. Assistant text
+// is rendered with SafeMarkdown (§17); user text and tool input and output
+// are plain React text. No tool needs approval in chat (§16.5), so there
+// is no approval card here; release approval arrives in Milestone 4.
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useAgentChat } from "@cloudflare/ai-chat/react";
+import { getToolName, isToolUIPart, type UIMessage } from "ai";
+import {
+  Badge,
+  Button,
+  Empty,
+  InputArea,
+  Surface,
+  Text
+} from "@cloudflare/kumo";
+import {
+  BrainIcon,
+  CaretDownIcon,
+  ChatCircleDotsIcon,
+  GearIcon,
+  PaperPlaneRightIcon,
+  StopIcon,
+  TrashIcon,
+  XCircleIcon
+} from "@phosphor-icons/react";
+import { CHAT_MESSAGE_MAX_CHARS } from "../config/limits";
+import { SafeMarkdown } from "./safe-markdown";
+
+type Agent = Parameters<typeof useAgentChat>[0]["agent"];
+
+const SUGGESTIONS = [
+  "Which hostnames should we release, and why?",
+  "Summarize the latest sweep",
+  "What can you do?"
+];
+
+function ToolIO({ label, value }: { label: string; value: unknown }) {
+  if (value === undefined || value === null) return null;
+  const text =
+    typeof value === "string" ? value : JSON.stringify(value, null, 2);
+  if (!text) return null;
+  return (
+    <div className="mt-1">
+      <Text size="xs" variant="secondary" bold>
+        {label}
+      </Text>
+      <pre className="mt-0.5 font-mono text-xs text-kumo-subtle whitespace-pre-wrap overflow-auto max-h-64">
+        {text}
+      </pre>
+    </div>
+  );
+}
+
+function ToolPartView({ part }: { part: UIMessage["parts"][number] }) {
+  if (!isToolUIPart(part)) return null;
+  const toolName = getToolName(part);
+
+  if (part.state === "output-available") {
+    return (
+      <div className="flex justify-start">
+        <Surface className="max-w-[85%] px-4 py-2.5 rounded-xl ring ring-kumo-line">
+          <div className="flex items-center gap-2 mb-1">
+            <GearIcon size={14} className="text-kumo-inactive" />
+            <Text size="xs" variant="secondary" bold>
+              {toolName}
+            </Text>
+            <Badge variant="secondary">Done</Badge>
+          </div>
+          <ToolIO label="Input" value={part.input} />
+          <ToolIO label="Output" value={part.output} />
+        </Surface>
+      </div>
+    );
+  }
+
+  if (part.state === "output-error") {
+    return (
+      <div className="flex justify-start">
+        <Surface className="max-w-[85%] px-4 py-2.5 rounded-xl ring-2 ring-kumo-danger">
+          <div className="flex items-center gap-2 mb-1">
+            <XCircleIcon size={14} className="text-kumo-danger" />
+            <Text size="xs" variant="secondary" bold>
+              {toolName}
+            </Text>
+            <Badge variant="destructive">Error</Badge>
+          </div>
+          <div className="font-mono">
+            <Text size="xs" variant="secondary">
+              {part.errorText || "Tool call failed"}
+            </Text>
+          </div>
+        </Surface>
+      </div>
+    );
+  }
+
+  if (part.state === "input-available" || part.state === "input-streaming") {
+    return (
+      <div className="flex justify-start">
+        <Surface className="max-w-[85%] px-4 py-2.5 rounded-xl ring ring-kumo-line">
+          <div className="flex items-center gap-2">
+            <GearIcon size={14} className="text-kumo-inactive animate-spin" />
+            <Text size="xs" variant="secondary">
+              Running {toolName}...
+            </Text>
+          </div>
+          <ToolIO label="Input" value={part.input} />
+        </Surface>
+      </div>
+    );
+  }
+
+  return null;
+}
+
+export function ChatPanel({
+  agent,
+  connected
+}: {
+  agent: Agent;
+  connected: boolean;
+}) {
+  const [input, setInput] = useState("");
+  const messagesEndRef = useRef<HTMLDivElement>(null);
+  const textareaRef = useRef<HTMLTextAreaElement>(null);
+
+  const { messages, sendMessage, clearHistory, stop, status } = useAgentChat({
+    agent,
+    experimental_throttle: 100
+  });
+
+  const isStreaming = status === "streaming" || status === "submitted";
+
+  useEffect(() => {
+    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, [messages]);
+
+  useEffect(() => {
+    if (!isStreaming && textareaRef.current) textareaRef.current.focus();
+  }, [isStreaming]);
+
+  const sendText = useCallback(
+    (text: string) => {
+      sendMessage({ role: "user", parts: [{ type: "text", text }] });
+    },
+    [sendMessage]
+  );
+
+  const send = useCallback(() => {
+    const text = input.trim();
+    if (!text || isStreaming) return;
+    setInput("");
+    sendText(text);
+    if (textareaRef.current) textareaRef.current.style.height = "auto";
+  }, [input, isStreaming, sendText]);
+
+  return (
+    <div className="flex flex-col h-full min-h-0 bg-kumo-elevated">
+      <div className="flex items-center justify-between px-4 py-3 border-b border-kumo-line bg-kumo-base">
+        <Text size="sm" bold>
+          Chat
+        </Text>
+        <Button
+          variant="secondary"
+          size="sm"
+          icon={<TrashIcon size={14} />}
+          onClick={clearHistory}
+        >
+          Clear
+        </Button>
+      </div>
+
+      <div className="flex-1 overflow-y-auto">
+        <div className="px-4 py-5 space-y-5">
+          {messages.length === 0 && (
+            <Empty
+              icon={<ChatCircleDotsIcon size={32} />}
+              title="Ask about your hostnames"
+              contents={
+                <div className="flex flex-wrap justify-center gap-2">
+                  {SUGGESTIONS.map((prompt) => (
+                    <Button
+                      key={prompt}
+                      variant="outline"
+                      size="sm"
+                      disabled={isStreaming || !connected}
+                      onClick={() => sendText(prompt)}
+                    >
+                      {prompt}
+                    </Button>
+                  ))}
+                </div>
+              }
+            />
+          )}
+
+          {messages.map((message: UIMessage, index: number) => {
+            const isUser = message.role === "user";
+            const isLastAssistant =
+              message.role === "assistant" && index === messages.length - 1;
+
+            return (
+              <div key={message.id} className="space-y-2">
+                {message.parts.map((part, i) => {
+                  const key = `${message.id}-${i}`;
+
+                  if (isToolUIPart(part)) {
+                    return <ToolPartView key={key} part={part} />;
+                  }
+
+                  if (part.type === "reasoning") {
+                    if (!part.text.trim()) return null;
+                    const isDone = part.state === "done" || !isStreaming;
+                    return (
+                      <div key={key} className="flex justify-start">
+                        <details className="max-w-[85%] w-full" open={!isDone}>
+                          <summary className="flex items-center gap-2 cursor-pointer px-3 py-2 rounded-lg bg-purple-500/10 border border-purple-500/20 text-sm select-none">
+                            <BrainIcon size={14} className="text-purple-400" />
+                            <span className="font-medium text-kumo-default">
+                              Reasoning
+                            </span>
+                            <CaretDownIcon
+                              size={14}
+                              className="ml-auto text-kumo-inactive"
+                            />
+                          </summary>
+                          <pre className="mt-2 px-3 py-2 rounded-lg bg-kumo-control text-xs text-kumo-default whitespace-pre-wrap overflow-auto max-h-64">
+                            {part.text}
+                          </pre>
+                        </details>
+                      </div>
+                    );
+                  }
+
+                  if (part.type === "text") {
+                    if (!part.text) return null;
+                    if (isUser) {
+                      return (
+                        <div key={key} className="flex justify-end">
+                          <div className="max-w-[85%] px-4 py-2.5 rounded-2xl rounded-br-md bg-kumo-contrast text-kumo-inverse leading-relaxed whitespace-pre-wrap">
+                            {part.text}
+                          </div>
+                        </div>
+                      );
+                    }
+                    return (
+                      <div key={key} className="flex justify-start">
+                        <div className="max-w-[85%] rounded-2xl rounded-bl-md bg-kumo-base text-kumo-default leading-relaxed">
+                          {/* §17: sanitized markdown, https links only, no images. */}
+                          <SafeMarkdown
+                            className="sd-theme rounded-2xl rounded-bl-md p-3"
+                            isAnimating={isLastAssistant && isStreaming}
+                            text={part.text}
+                          />
+                        </div>
+                      </div>
+                    );
+                  }
+
+                  return null;
+                })}
+              </div>
+            );
+          })}
+
+          <div ref={messagesEndRef} />
+        </div>
+      </div>
+
+      <div className="border-t border-kumo-line bg-kumo-base">
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            send();
+          }}
+          className="px-4 py-3"
+        >
+          <div className="flex items-end gap-3 rounded-xl border border-kumo-line bg-kumo-base p-3 shadow-sm focus-within:ring-2 focus-within:ring-kumo-ring focus-within:border-transparent transition-shadow">
+            <InputArea
+              ref={textareaRef}
+              value={input}
+              onValueChange={setInput}
+              maxLength={CHAT_MESSAGE_MAX_CHARS}
+              onKeyDown={(e) => {
+                if (e.key === "Enter" && !e.shiftKey) {
+                  e.preventDefault();
+                  send();
+                }
+              }}
+              onInput={(e) => {
+                const el = e.currentTarget;
+                el.style.height = "auto";
+                el.style.height = `${el.scrollHeight}px`;
+              }}
+              placeholder="Ask about a hostname..."
+              disabled={!connected || isStreaming}
+              rows={1}
+              className="flex-1 ring-0! focus:ring-0! shadow-none! bg-transparent! outline-none! resize-none max-h-40"
+            />
+            {isStreaming ? (
+              <Button
+                type="button"
+                variant="secondary"
+                shape="square"
+                aria-label="Stop generation"
+                icon={<StopIcon size={18} />}
+                onClick={stop}
+                className="mb-0.5"
+              />
+            ) : (
+              <Button
+                type="submit"
+                variant="primary"
+                shape="square"
+                aria-label="Send message"
+                disabled={!input.trim() || !connected}
+                icon={<PaperPlaneRightIcon size={18} />}
+                className="mb-0.5"
+              />
+            )}
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

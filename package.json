@@ -1,8 +1,8 @@
 {
-  "name": "agent-starter",
+  "name": "cf-ai-hostbusters",
   "version": "1.0.0",
   "private": true,
-  "description": "Starter template for building AI chat agents on Cloudflare",
+  "description": "Finds a SaaS provider's custom hostnames that customers have abandoned, shows the evidence, and releases them after a person approves. Runs on Cloudflare.",
   "keywords": [
     "agents",
     "ai",
