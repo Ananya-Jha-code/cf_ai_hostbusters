@@ -312,7 +312,7 @@ The CNAME chain comes from the `A` and `AAAA` answers. Spike A showed that an `A
 5. `no`, when any of these holds:
    - `H` does not exist.
    - `H` exists but has no CNAME, no A and no AAAA records.
-   - The CNAME chain ends elsewhere.
+   - The CNAME chain ends elsewhere. A CNAME target that `normalizeName` refuses counts as a chain ending elsewhere, even when it is the only hop.
    - Every address is outside Cloudflare's ranges and outside `apex_ips`.
 
    Cloudflare publishes its ranges as a page, text lists and an API [12]. HostBusters uses a bundled copy, `src/core/cloudflare-ranges.ts`, generated from the text lists by `scripts/update-cloudflare-ranges.mjs` (run by hand; it refuses any line that `parseCidr` rejects or that `isReservedRange` flags), and checked again by a unit test. Fetching the list at runtime is not done: it would be an outbound request that guarantee 9 does not list.
@@ -339,7 +339,7 @@ Addresses are parsed strictly: IPv4 octets with a leading zero are refused (they
 Rules are pure functions from settings, inputs and evidence to findings:
 
 ```text
-{ code, record, expected, observed, message }
+{ code, record, expected, observed, message, decisive }
 ```
 
 | Code                      | When                                                                                                     |
@@ -350,6 +350,7 @@ Rules are pure functions from settings, inputs and evidence to findings:
 | `ADDRESS_ELSEWHERE`       | Addresses are outside Cloudflare's ranges and outside `apex_ips`                                         |
 | `APEX_IPS_MATCH`          | Addresses match the provider's `apex_ips`                                                                |
 | `NXDOMAIN`                | `H` does not exist                                                                                       |
+| `NO_RECORDS`              | `H` exists but has no CNAME, A or AAAA records (rule 5b in section 12)                                   |
 | `NS_CHANGED`              | The domain's nameservers differ from the previous check                                                  |
 | `PROBE_OURS`              | The routing probe returned our token                                                                     |
 | `PROBE_NOT_OURS`          | The routing probe returned something else                                                                |
@@ -360,7 +361,13 @@ Rules are pure functions from settings, inputs and evidence to findings:
 | `CUSTOMER_CHURNED`        | The provider's record says the customer left                                                             |
 | `DNS_UNRESOLVABLE`        | Three consecutive checks ended in a DNS error                                                            |
 
-Findings are evidence. They carry no severity. The class comes only from `classify(customer_status, routes_to_us, not_routing_since, now)`, the table in section 6. `now` and `not_routing_since` are epoch milliseconds; conversion from the stored format happens at the edge. Stored `customer_status` and `routes_to_us` values are parsed with a Zod enum at that edge (Milestone 2); `classify` also throws on an unexpected customer status or `routes_to_us` value rather than return a class for it.
+Findings are evidence. They carry no severity. They are produced by `evaluate` in `src/core/findings.ts`, in the order of the table above.
+
+**The decisive finding.** Exactly one finding of an evaluated check has `decisive: true`: the one whose rule in section 12 decided `routes_to_us`. `decideRoute` in `src/core/routes.ts` reports which rule that was, so the precedence lives in one place. Rule 1 makes `PROBE_OURS` or `PROBE_NOT_OURS` decisive, rule 2 `CF_STATUS_MOVED`, rule 3 `CNAME_TO_TARGET`, rule 4 `APEX_IPS_MATCH`, rule 5 `NXDOMAIN`, `NO_RECORDS`, `CNAME_ELSEWHERE` or `ADDRESS_ELSEWHERE`, and rule 6 `NO_CNAME_CLOUDFLARE_IPS`. So when a chain ends elsewhere but an address is an apex IP, both `CNAME_ELSEWHERE` and `APEX_IPS_MATCH` are listed and the apex finding is decisive. `NS_CHANGED`, `NOT_ROUTING_FOR_DAYS` and `CUSTOMER_CHURNED` are never decisive. A check that ended in a DNS error has no routing answer, so none of its findings (`DNS_UNRESOLVABLE`, from the third consecutive error) is decisive.
+
+**Address findings** (`NO_CNAME_CLOUDFLARE_IPS`, `ADDRESS_ELSEWHERE`) are listed only when there is no CNAME: with one, `CNAME_ELSEWHERE` already explains the answer. `APEX_IPS_MATCH` is listed whenever an address matches, chain or not, as rule 4 applies either way.
+
+**Messages are fixed text** per code, with nothing filled in. Values from DNS appear only in `observed` and `expected`, sanitized and capped, so record text never reaches a message. `NOT_ROUTING_FOR_DAYS` is listed from day 0. `NS_CHANGED` compares with the last check that produced evidence, ignoring order, and is not listed when there is none. The probe and Cloudflare-status codes are defined but produced only from Milestone 5; `CF_PENDING_TOO_LONG` also needs a record of when the status became `pending`. The class comes only from `classify(customer_status, routes_to_us, not_routing_since, now)`, the table in section 6. `now` and `not_routing_since` are epoch milliseconds; conversion from the stored format happens at the edge. Stored `customer_status` and `routes_to_us` values are parsed with a Zod enum at that edge (Milestone 2); `classify` also throws on an unexpected customer status or `routes_to_us` value rather than return a class for it.
 
 A DNS failure never produces a class. The check is recorded as `dns_error`, the previous state is kept, and the check is retried.
 
@@ -473,6 +480,7 @@ Grace periods: 7 days for `abandoned` and `suspect`, 1 day for `captive`. Settin
 - Tool input schemas are string-first. Spike B found that Llama 3.3 sends numeric arguments as strings, and `z.number()` rejected them twice before a call succeeded (`spikes/README.md`). Numbers use `z.coerce.number()` with explicit bounds. Every other argument is a string or a string enum. No bare `z.number()` and no boolean arguments, because `z.coerce.boolean()` turns `"false"` into `true`.
 - A malformed tool call returns a structured error to the model and counts toward the step limit.
 - The model receives finding codes plus sanitized `observed` values wrapped as quoted data.
+- The model explains a decision from the decisive finding (section 13): it names that code as the reason for `routes_to_us` and the class, and treats the other findings as supporting detail.
 
 System prompt rules, versioned in `src/ai/prompts/system.v1.ts`:
 

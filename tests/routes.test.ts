@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  decideRoute,
   routesToUs,
   type DnsEvidence,
   type RoutingInput
@@ -272,5 +273,63 @@ describe("precedence: rules 1 and 2", () => {
   it("a status other than moved is ignored", () => {
     const i = input(cloudflare(), { cloudflareStatus: "active" });
     expect(routesToUs(i)).toBe("cannot_tell");
+  });
+});
+
+// decideRoute names the rule that decided the answer, so findings can mark
+// the decisive one (§13) without repeating the precedence.
+describe("decideRoute: the deciding rule", () => {
+  const rule = (i: RoutingInput) => decideRoute(i);
+
+  it.each([
+    ["probe ours", input(github(), { probe: "ours" }), "yes", "probe-ours"],
+    [
+      "probe not ours",
+      input(github(), { probe: "not_ours" }),
+      "no",
+      "probe-not-ours"
+    ],
+    ["moved", input(github(), { cloudflareStatus: "moved" }), "no", "cf-moved"],
+    ["NXDOMAIN", input(nxdomain()), "no", "nxdomain"],
+    [
+      "chain to target",
+      input(microsoft(), { saasTarget: "e13678.dscb.akamaiedge.net" }),
+      "yes",
+      "cname-target"
+    ],
+    [
+      "apex address",
+      input(github(), { apexIps: ["4.236.95.112"] }),
+      "yes",
+      "apex-ip"
+    ],
+    ["no records", input(addressesOnly()), "no", "no-records"],
+    ["chain elsewhere", input(microsoft()), "no", "cname-elsewhere"],
+    ["addresses elsewhere", input(github()), "no", "address-elsewhere"],
+    ["cannot tell", input(cloudflare()), "cannot_tell", "cannot-tell"]
+  ] as const)("%s", (_label, i, answer, name) => {
+    expect(rule(i)).toEqual({ answer, rule: name });
+    expect(routesToUs(i)).toBe(answer);
+  });
+
+  it("apex beats a chain that ends elsewhere", () => {
+    expect(
+      rule(input(ownZoneChain("4.236.95.112"), { apexIps: ["4.236.95.112"] }))
+    ).toEqual({
+      answer: "yes",
+      rule: "apex-ip"
+    });
+  });
+
+  // A refused CNAME target is a CNAME pointing elsewhere (§12), not a name
+  // with no records, even when it is the only hop.
+  it("a refused target alone is cname-elsewhere, not no-records", () => {
+    const dns: DnsEvidence = {
+      kind: "resolved",
+      cnameChain: [],
+      addresses: [],
+      refusedTarget: "customers.saas-provider.test."
+    };
+    expect(rule(input(dns))).toEqual({ answer: "no", rule: "cname-elsewhere" });
   });
 });
