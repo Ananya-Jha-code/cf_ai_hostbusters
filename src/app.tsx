@@ -168,7 +168,9 @@ function Workspace({ api, visitorId }: { api: Api; visitorId: string }) {
       </header>
 
       <main className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_440px] overflow-y-auto lg:overflow-hidden">
-        <section className="min-h-0 lg:overflow-y-auto p-5 space-y-4">
+        {/* min-h-0 only in two columns: in one column it let this row
+            shrink below its content, which then painted over the chat. */}
+        <section className="lg:min-h-0 lg:overflow-y-auto p-5 space-y-4">
           <div className="flex flex-wrap gap-2">
             <Button
               variant={panel === "settings" ? "primary" : "secondary"}
