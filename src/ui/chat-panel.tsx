@@ -26,6 +26,7 @@ import {
   XCircleIcon
 } from "@phosphor-icons/react";
 import { CHAT_MESSAGE_MAX_CHARS } from "../config/limits";
+import { TOOL_CALL_ANSWER_MESSAGE, isToolCallAnswer } from "./answer-guard";
 import { messageTime } from "./format";
 import { sampleCaveat, sampleHostnamesIn } from "./sample-caveat";
 import { SafeMarkdown } from "./safe-markdown";
@@ -139,7 +140,8 @@ function SampleCaveat({
 }) {
   if (message.role !== "assistant") return null;
   const text = message.parts
-    .map((p) => (p.type === "text" ? p.text : ""))
+    // Text the answer guard replaces is not shown, so it is not checked.
+    .map((p) => (p.type === "text" && !isToolCallAnswer(p.text) ? p.text : ""))
     .join("\n");
   const caveat = sampleCaveat(sampleHostnamesIn(text, sampleHostnames));
   if (caveat === null) return null;
@@ -307,6 +309,18 @@ export function ChatPanel({
                         <div key={key} className="flex justify-end">
                           <div className="max-w-[85%] px-4 py-2.5 rounded-2xl rounded-br-md bg-kumo-contrast text-kumo-inverse leading-relaxed whitespace-pre-wrap">
                             {part.text}
+                          </div>
+                        </div>
+                      );
+                    }
+                    // A finished answer that is only a written-out tool call
+                    // (src/ui/answer-guard.ts).
+                    const streamingThis = isLastAssistant && isStreaming;
+                    if (!streamingThis && isToolCallAnswer(part.text)) {
+                      return (
+                        <div key={key} className="flex justify-start">
+                          <div className="max-w-[85%] rounded-2xl rounded-bl-md bg-kumo-base px-3 py-2 text-sm text-kumo-subtle italic">
+                            {TOOL_CALL_ANSWER_MESSAGE}
                           </div>
                         </div>
                       );

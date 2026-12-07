@@ -17,6 +17,7 @@ import { mkdirSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { SAMPLE_ROWS, SAMPLE_SETTINGS } from "../../src/seed/sample.ts";
+import { isToolCallAnswer } from "../../src/ui/answer-guard.ts";
 
 const { values: opts } = parseArgs({
   options: {
@@ -317,7 +318,9 @@ function score(turn, cs) {
     ).length,
     answer_chars: text.length,
     // Llama sometimes prints a call as text instead of answering.
-    call_printed_as_text: CALL_AS_TEXT_RE.test(text)
+    call_printed_as_text: CALL_AS_TEXT_RE.test(text),
+    // The UI shows a fixed message instead (src/ui/answer-guard.ts).
+    guard_replaced: isToolCallAnswer(text)
   };
   if (turn.noTool) s.tool_calls_on_no_tool_prompt = calls.length;
   if (turn.expectTool)
@@ -368,6 +371,7 @@ async function runScenario(sc) {
       process.stdout.write(
         `${id}: ${s.tool_calls} call(s) [${s.tools.join(", ")}]` +
           ` invalid=${s.invalid_input_errors} strnum=${s.string_numbers_ok}` +
+          ` guard=${s.guard_replaced}` +
           (turn.row
             ? ` example=${s.says_example} decisive=${s.cites_decisive}`
             : "") +
