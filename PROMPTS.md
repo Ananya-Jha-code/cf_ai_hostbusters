@@ -897,3 +897,231 @@ _My manual test found what the automated tests didn't: PowerShell stripped the q
 _CORS: the header came from Vite's dev-server middleware, which reflects localhost origins and answers preflights itself. With it off, a preflight reaches the Worker and gets 405, as it would in production._
 
 _The log records prompts, not my shell commands, so Claude wrote equivalent `curl.exe` commands for the README and ran them in Windows PowerShell 5.1._
+
+## Milestone 3
+
+### Session 6 (session 1be0e0cd)
+
+#### 2026-12-06 03:17
+
+```text
+Read .claude/CLAUDE.md, docs/DESIGN.md (§4, §11, §13, §15, §16, §17, §19)
+and spikes/README.md (spike B). Milestone 3: chat agent with tools, and
+the UI (hostname table, detail drawer with findings and check history,
+sweep summary, chat panel).
+
+Don't write code yet. Propose a step breakdown, one commit per step with
+tests, covering:
+- Replacing the starter's demo tools with the §15 read tools,
+  import_hostnames and start_sweep. String-first Zod schemas (spike B).
+  Tool results size-capped for the 24k context.
+- system.v1.ts: rules from §15, no-tool examples, and explaining a
+  decision from the decisive finding.
+- Server-owned chat history (one new user message per request),
+  pruning, step limit, per-visitor turn limit and AI_KILL_SWITCH (§17).
+- Safe rendering of model output (§17): check what the starter's
+  streamdown renders (raw HTML, links, images) and lock it down.
+- The UI on the REST API, with a 401 handler that reloads, and a
+  "Load sample data" action that sets settings and imports the four
+  hostnames I tested in M2, so a reviewer sees every class quickly.
+- Rebranding from "Agent Starter".
+- A repeatable spike B rerun on the real tools: tool calls on no-tool
+  prompts, and numeric args sent as strings.
+Propose whether propose_release and its card belong in M3 or M4, since
+approval itself is M4. Also say how you'll test the chat in the Workers
+runtime without the remote AI binding (a mock model).
+```
+
+_The plan proposed `propose_release` in M4 (approval doesn't exist until then) and testing the chat in workerd with the AI SDK's mock model, so no AI binding is needed._
+
+#### 2026-12-06 03:31
+
+```text
+Approved, including propose_release in M4 and the §17 "fixed reply, no
+model call" wording.
+
+Answers:
+1. Sample hostnames I tested: www.microsoft.com active (healthy),
+   github.com ACTIVE (drifted; fix the README if it says churned),
+   cloudflare.com unknown (healthy, cannot_tell),
+   hostbusters-gone-7q2x9.com churned (abandoned). Add an unknown-status
+   nonexistent name for "watching", and produce "captive" with an
+   apex_ips /24 containing one sample site's current address on a churned
+   row: check live DNS and pick, keeping a separate cannot_tell example.
+   Don't fake suspect; the UI explains watching turns suspect after 7 days.
+   Verify the final sample with one live run and record the result.
+2. Yes, a minimal settings form and paste-to-import box.
+3. Turn limits OK: 20/hour, 100/day.
+4. Yes, drop @streamdown/code.
+Also confirm in the docs that Workers static assets honour public/_headers
+before relying on it for the CSP.
+
+Go step by step, tests first, one commit each. Stop after step 2 (the
+history gate) and show me the integration test results, then continue
+through step 8 and stop again before the UI work.
+```
+
+_For captive, Claude picked dns.google (anycast 8.8.8.8 everywhere) over wikipedia.org, whose address depends on location. The docs confirm `_headers` applies to static assets but not to responses from Worker code._
+
+#### 2026-12-06 03:52
+
+```text
+Before step 3, a no-commit check on the gate's unit tests: (a) make
+admitChatFrame pass the client's messages array through instead of
+rebuilding from stored history; (b) let tool-result frames through. For
+each, run only the gate unit tests, show which fail, then restore and
+confirm git diff is clean. Then continue with steps 3 to 8 as planned,
+one commit each, and stop before the UI work (step 9).
+```
+
+_A mutation check on the gate: (a) broke 4 tests and (b) broke 1, so the tests catch both. Step 3 also measured that spike B's inference about pruning was wrong; the correction is in spikes/README.md._
+
+#### 2026-12-06 04:32
+
+```text
+Approved. Continue with steps 9 to 14 (rebrand, API client and session,
+table and sweep summary, detail drawer, chat panel, Load sample data,
+plus the small settings form and paste-to-import box), one commit each.
+Then stop and give me a manual checklist to run in my browser, covering:
+the full flow from Load sample data through a sweep to the chat
+explaining a hostname; the 401 reload; that no CSP violations appear in
+the browser console on a production build (vite build, then
+wrangler dev or vite preview), especially for the WebSocket and the
+component styles; and that the starter's image-attach button is gone.
+After I report back, do step 15 (the spike B rerun against real Llama).
+```
+
+#### 2026-12-06 05:26
+
+```text
+1. Yes: a cleanup commit building those characters with
+   String.fromCharCode, plus a test that fails on any literal invisible
+   or bidi character in src/ and tests/.
+2. Label the sample data in the UI as illustrative ("public sites used
+   as examples, not real customers"), so the drifted and captive rows
+   don't read as claims about those companies.
+I'll run the browser checklist now and report back before step 15.
+```
+
+_Test files had literal invisible and bidi characters in them, which a reviewer can't see. They are now built from character codes, and a test keeps them out._
+
+#### 2026-12-06 06:00
+
+```text
+Yes: mark sample rows as examples in get_hostname and list_hostnames
+results, and add one line to system.v1 telling the model to say so when
+it discusses them. Add a test that a sample row's tool result carries
+the marker. Run the integration suite too, then commit.
+```
+
+_This line became rule 8. Step 15 later measured the model following it in 2 of 10 answers._
+
+#### 2026-12-06 20:02
+
+```text
+Bug from my browser check on vite preview: after Load sample data, the
+table shows all six sample rows, but in chat list_hostnames returned
+total 0 (even unfiltered) and the model said "There are no hostnames to
+release." Also the chat panel overlapped the table in my window.
+
+1. Diagnose first: reproduce with an integration test that imports via
+   REST (/api/v1) with a visitor cookie, then calls list_hostnames
+   through the chat WebSocket as that same visitor, exactly as the
+   browser does. I suspect the WebSocket and REST reach different agent
+   names; confirm or rule out. Fix, with that test failing first.
+2. Then add Playwright as a dev dependency and write tests/e2e/ that run
+   my whole browser checklist (A–D) against vite preview: fail on any
+   console error or CSP "Refused to" line; check the document's CSP and
+   referrer-policy headers and the WebSocket 101; no attach button,
+   drop overlay or image paste; the full sample flow with counts, order,
+   the dns.google drawer, Check now, settings, import; the 401 reload
+   happening once. Save a screenshot per step to test-results/ (gitignored).
+   For the three chat questions, save the transcripts only, no
+   assertions. Also screenshot at 1280x800 and 1440x900 to check the
+   layout. Keep e2e out of npm test (it needs the remote AI binding); add
+   an npm run test:e2e script.
+Plan first.
+```
+
+_My suspicion was wrong: REST and the WebSocket reach the same agent. The Durable Object's timestamps showed I had asked the question about 72 seconds before loading the sample. The test that proves it stays as a guard (it fails if REST uses another agent name)._
+
+#### 2026-12-06 20:14
+
+```text
+Approved, all three commits, including the layout assertions. Good
+diagnosis: the timestamps match (I asked before loading the sample).
+Small addition to commit 3 or its own commit: show a time on each chat
+message, so an old answer next to newer data reads as old.
+After commit 2, run npm run test:e2e and tell me where the screenshots
+and chat transcripts are, so I can review them.
+```
+
+_Playwright found two things my manual check missed:_
+
+- _Zod 4's `eval` probe set off a CSP violation on every page load. Chrome reports it as an event but prints nothing to the console. Fixed with Zod's jitless mode._
+- _Below 1024 px the table painted over the chat. That was the overlap I saw. Layout assertions now cover 1000x800._
+
+_The message times surfaced an SDK gap: its broadcast skips the sender, so the agent now resends the stored history after each turn._
+
+#### 2026-12-07 00:00
+
+```text
+Screenshots reviewed. Go ahead with step 15, the spike B rerun against
+real Llama, as planned (3 runs per prompt), plus:
+- Measure rule 8: ask about each sample row in separate fresh chats
+  (5 runs each for dns.google and github.com) and report how often the
+  answer says it's an example.
+- Report per prompt: tool calls on no-tool prompts, invalid-input errors,
+  string-typed arguments that succeeded, and whether explanations cite
+  the decisive finding.
+Save transcripts under spikes/chat-eval/ and write the results into
+spikes/README.md with the rates. If rule 8 is followed in fewer than
+9 of 10, propose a deterministic UI caveat on messages that name a
+sample hostname rather than prompt tuning. If you do change the prompt,
+make it system.v2 and rerun the same measurement on both versions.
+```
+
+_Spike B's failures are fixed. No-tool prompts made 0 tool calls and there were 0 invalid inputs. Every explanation cited the decisive finding (14/14)._
+
+_Rule 8 held in 2 of 10 answers. "List 3 hostnames." never produced a list: the model repeated the call, then printed it as JSON or said only "these are examples"._
+
+#### 2026-12-07 00:21
+
+```text
+Build the caveat as proposed (whole-hostname match, pure function with
+tests). Then:
+1. Tool results: when a list is cut short only because of the caller's
+   own limit, don't report truncated: true. Use a neutral field (e.g.
+   more_available: N) so the model doesn't read it as a reason to call
+   again. Keep the hard character cap's truncation flag separate.
+2. Guard: if a final answer's text is just a tool-call-shaped JSON object,
+   show a fixed short message instead, and record it as a metric in the
+   eval.
+3. system.v2 = system.v1 minus rule 8 (the UI caveat now covers it),
+   keeping the example marker in tool results.
+Rerun the same eval on v2 (same prompts and run counts) and report v1
+and v2 side by side, especially "List 3 hostnames." and "List the
+hostnames.". Commit each change separately; keep both result folders.
+```
+
+_`more_available` didn't stop the repeated call. Claude added a v1 run with it to tell the two changes apart. On v2, "List the hostnames." listed the rows 3/3, but "List 3 hostnames." looped to the step limit and ended with no text in all 3 runs. The e2e caveat check first failed on its own test: two answers named dns.google._
+
+#### 2026-12-07 00:44
+
+```text
+Decisions:
+1. Within one turn, answer an exact repeat tool call (same name and
+   arguments) with {"error":"repeat","detail":"You already have this
+   result; answer from it."}. Unit-test it.
+2. A turn that ends with no answer text shows a fixed "This answer
+   didn't finish; please ask again." line, counted in the eval.
+3. Widen the guard: one lead-in sentence under 120 characters, then a
+   tool-call-shaped JSON object.
+Rerun the eval once on v2 with these and add the column. Then stop
+tuning: whatever "List N hostnames" scores, record it as a known
+limitation in spikes/README.md and docs/EVALUATION.md (create it from
+the spike results), with the guards described.
+Then draft the Milestone 3 section of PROMPTS.md then commit
+```
+
+_With the guards, "List 3 hostnames." listed the rows in 1 of 3 runs (0 before) and "List the hostnames." in 1 of 3. No blank or raw JSON answers reached the UI. Chat listing is recorded as a known limitation in docs/EVALUATION.md._
