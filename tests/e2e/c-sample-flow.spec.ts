@@ -3,12 +3,20 @@
 // now, settings, import, then three chat questions whose transcripts are
 // saved for review without assertions (the model's answers vary; step 15
 // measures them). The counts assume live DNS still gives the classes
-// recorded in DESIGN §19.
+// recorded in DESIGN §19. HB_E2E_SKIP_CHAT=1 skips the chat questions,
+// which are the only steps that spend Workers AI neurons.
 import path from "node:path";
 import type { Page } from "@playwright/test";
 import { SAMPLE_ROWS, SAMPLE_SETTINGS } from "../../src/seed/sample";
 import { sampleCaveat, sampleHostnamesIn } from "../../src/ui/sample-caveat";
-import { expect, importRows, openApp, test, writeJson } from "./fixtures";
+import {
+  expect,
+  importRows,
+  openApp,
+  SKIP_CHAT,
+  test,
+  writeJson
+} from "./fixtures";
 
 const ORDER = [
   "dns.google",
@@ -52,7 +60,7 @@ test("sample flow: sweep, table, drawer, settings, import, chat", async ({
   page,
   shot,
   outDir
-}) => {
+}, testInfo) => {
   const dialogs: string[] = [];
   page.on("dialog", (d) => {
     dialogs.push(d.message());
@@ -130,6 +138,13 @@ test("sample flow: sweep, table, drawer, settings, import, chat", async ({
   await shot("imported");
 
   // C7-C9: three questions; transcripts only.
+  if (SKIP_CHAT) {
+    testInfo.annotations.push({
+      type: "skipped",
+      description: "chat questions C7-C9 (HB_E2E_SKIP_CHAT=1): no neurons spent"
+    });
+    return;
+  }
   const box = page.getByPlaceholder("Ask about a hostname...");
   for (const [i, question] of QUESTIONS.entries()) {
     await expect(box).toBeEnabled();

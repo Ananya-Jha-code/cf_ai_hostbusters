@@ -3,6 +3,8 @@
 // `npm test`: chat uses the remote Workers AI binding (needs `wrangler
 // login`) and the sweep resolves live DNS. Run with `npm run test:e2e`.
 // Screenshots and chat transcripts go to test-results/e2e/ (gitignored).
+// HB_E2E_SKIP_CHAT=1 skips the chat questions, the only steps that spend
+// Workers AI neurons (PowerShell: $env:HB_E2E_SKIP_CHAT="1"; npm run test:e2e).
 import { defineConfig, devices } from "@playwright/test";
 
 // Not vite preview's default 4173, so a preview you have open is left alone.
