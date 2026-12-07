@@ -28,8 +28,9 @@ const DAY_MS = 86_400_000;
 
 /**
  * Sample rows (src/seed/sample.ts) are public sites used as examples.
- * Marked only when true, to save tokens; system.v1 says to call them
- * examples.
+ * Marked only when true, to save tokens. system.v1 told the model to
+ * call them examples; from system.v2 the chat panel's caveat says so
+ * (src/ui/sample-caveat.ts), and the mark stays so the model knows.
  */
 const exampleMark = (row: HostnameRow) =>
   isSampleRef(row.customerRef) ? { example: true as const } : {};

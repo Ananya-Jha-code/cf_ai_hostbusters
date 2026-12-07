@@ -2,7 +2,7 @@
 // of Workers AI (DESIGN §19). The config declares no AI binding.
 import { env } from "cloudflare:workers";
 import { afterEach, describe, expect, it } from "vitest";
-import { SYSTEM_PROMPT_V1 } from "../../src/ai/prompts/system.v1";
+import { SYSTEM_PROMPT_V2 } from "../../src/ai/prompts/system.v2";
 import { scriptedModel } from "../helpers/mock-model";
 import {
   chatRequest,
@@ -74,7 +74,7 @@ describe("chat harness", () => {
       expect(typeof m.metadata?.created_at).toBe("number");
   });
 
-  it("the model is given system.v1", async () => {
+  it("the model is given system.v2", async () => {
     client = await openChat();
     const model = scriptedModel([{ text: "ok" }]);
     await client.useModel(model);
@@ -82,7 +82,7 @@ describe("chat harness", () => {
     await client.response("r1");
     expect(model.doStreamCalls[0].prompt[0]).toEqual({
       role: "system",
-      content: SYSTEM_PROMPT_V1
+      content: SYSTEM_PROMPT_V2
     });
   });
 });
