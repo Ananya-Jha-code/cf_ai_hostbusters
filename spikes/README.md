@@ -291,14 +291,41 @@ The full v2 table (`node spikes/chat-eval/summarize.mjs system.v2`):
 5. **The guard caught both v1 printed calls but missed one of the new shapes.** The v1 + `more_available` run ended once with "The function call to list 3 hostnames is {…}." The guard's lead-in pattern accepts only "The function call is" and similar, so it showed as written. The guard was kept to the agreed shape: only a call, after a short fixed lead-in.
 6. **String numbers stay common.** On v2, 12 of the 15 `limit` arguments were strings, and all succeeded.
 
-### Open (for review)
+### Open (decided; built in steps 15f to 15h, see the final run below)
 
-- **The "List N hostnames" loop.** Two deterministic options:
-  - stop a turn once the model repeats the exact same tool call, input included, so the next step must answer;
-  - or answer a repeated identical call with a short `{ "error": "repeated-call", "detail": "you already have this result; answer from it" }`.
-    A prompt example ("List 3 hostnames." answered from one call) would be prompt tuning and needs a v3 measurement.
-- **Empty final answers.** A turn that ends on the step limit with no text could get a fixed line from the same guard, such as "No answer: the model did not finish. Please ask again."
-- **The guard's lead-in.** It could also accept "The function call to … is" and similar. That widens the agreed shape, so it is left for a decision.
+- **The "List N hostnames" loop:** an exact repeat within a turn gets `{"error":"repeat","detail":"You already have this result; answer from it."}` (15f).
+- **Empty final answers:** a fixed "This answer didn't finish; please ask again." line (15g).
+- **The guard's lead-in:** widened to any one lead-in sentence under 120 characters (15h).
+
+## Spike B rerun, final: `system.v2` with all guards (Milestone 3 step 15i)
+
+**Run:** 2026-12-06, the same setup, prompts and run counts as above. The run uses `system.v2`, `more_available`, the repeat guard (15f), the unfinished-answer line (15g) and the widened answer guard (15h). Transcripts: [`results/system.v2-guards/`](chat-eval/results/system.v2-guards/). The "Unfinished (fixed line)" column replaces "Empty answer" and counts the same thing, using the UI's `isUnfinishedAnswer`. "Guard replaced" uses the widened guard for every folder, so the v1 + `more_available` miss now counts as caught.
+
+| Prompt (3 runs)       | Metric                  | v1  | v1 + `more_available` | v2 + `more_available` | v2 + all guards                             |
+| --------------------- | ----------------------- | --- | --------------------- | --------------------- | ------------------------------------------- |
+| "List 3 hostnames."   | Answer lists the rows   | 0/3 | 0/3                   | 0/3                   | **1/3**                                     |
+|                       | `list_hostnames` calls  | 6   | 9                     | 15                    | 6 (2 per run: one result, one repeat error) |
+|                       | Guard replaced          | 2   | 1                     | 0                     | 0                                           |
+|                       | Unfinished (fixed line) | 0   | 1                     | 3                     | 0                                           |
+| "List the hostnames." | Answer lists the rows   | 2/3 | 1/3                   | 3/3                   | **1/3**                                     |
+|                       | `list_hostnames` calls  | 3   | 3                     | 3                     | 8 (1, 5, 2)                                 |
+|                       | Unfinished (fixed line) | 0   | 0                     | 0                     | 1                                           |
+
+Everything else matched the `system.v2` run: no tool calls on no-tool prompts (0 in 9 turns), no invalid inputs, the decisive code cited 14/14, and the model never called a row an example (0/14; the caveat does).
+
+What the list answers were:
+
+- **"List 3 hostnames.":**
+  - Every run made the call twice, and the second call got the repeat error.
+  - One run then listed the 3 rows, prefixed with "I will answer from the result provided."
+  - The other two answered "I have not checked.", a phrase from rule 1. That answer is wrong but is not caught by any guard.
+- **"List the hostnames.":**
+  - One run listed all six rows.
+  - One repeated the call after the error until the step limit, ending with the "didn't finish" line.
+  - One answered with the self-introduction from the no-tool examples.
+  - Without the guard, the `system.v2` run made one call each time; here 2 of 3 runs repeated the call. With 3 runs each that difference may be chance, so it is not counted as an effect of the guard.
+
+**Outcome.** The repeat guard bounds the loop (6 calls instead of 15 for "List 3 hostnames.") and the UI never shows a blank or JSON answer. But listing hostnames in chat is not reliable with this model: across the two list prompts, 2 of 6 answers listed the rows. Tuning stops here, as decided. This is recorded as a known limitation in [`docs/EVALUATION.md`](../docs/EVALUATION.md); the table is the reliable way to see the list.
 
 ## Spike C (AgentWorkflow callback, instance ids, schedule after restart)
 
