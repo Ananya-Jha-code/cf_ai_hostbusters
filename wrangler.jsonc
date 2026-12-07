@@ -25,6 +25,11 @@
       "name": "hostbusters-check",
       "binding": "CHECK_WORKFLOW",
       "class_name": "CheckWorkflow"
+    },
+    {
+      "name": "hostbusters-release",
+      "binding": "RELEASE_WORKFLOW",
+      "class_name": "ReleaseWorkflow"
     }
   ],
   "migrations": [

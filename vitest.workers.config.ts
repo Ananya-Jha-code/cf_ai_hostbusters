@@ -29,6 +29,10 @@ export default defineConfig({
           CHECK_WORKFLOW: {
             name: "hostbusters-check",
             className: "CheckWorkflow"
+          },
+          RELEASE_WORKFLOW: {
+            name: "hostbusters-release",
+            className: "ReleaseWorkflow"
           }
         }
       }

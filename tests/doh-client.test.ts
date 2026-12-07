@@ -78,6 +78,17 @@ describe("DoH client: request", () => {
     expect(init?.redirect).toBe("manual");
   });
 
+  it("bypasses HTTP caches explicitly: no-store, and cache-control: no-cache (guarantee 4)", async () => {
+    const f = fakeFetch(json(GITHUB_A), json(GITHUB_A));
+    const { c } = client(f.fetch);
+    await c.lookup("github.com", RR.A);
+    await c.lookup("github.com", RR.NS);
+    for (const { init } of f.calls) {
+      expect(init?.cache).toBe("no-store");
+      expect(new Headers(init?.headers).get("cache-control")).toBe("no-cache");
+    }
+  });
+
   it.each([
     [RR.AAAA, "AAAA"],
     [RR.CNAME, "CNAME"],

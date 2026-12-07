@@ -47,7 +47,34 @@ function mockDohNxdomain() {
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const url = new URL(new Request(input as RequestInfo, init).url);
     const name = url.searchParams.get("name")!;
-    return Response.json({ Status: 3, TC: false, Question: [{ name }] });
+    const type = url.searchParams.get("type")!;
+    const code = { A: 1, AAAA: 28, NS: 2, CNAME: 5 }[type]!;
+    const base = {
+      TC: false,
+      RD: true,
+      RA: true,
+      AD: false,
+      CD: false,
+      Question: [{ name, type: code }]
+    };
+    if (type === "NS")
+      return Response.json({
+        ...base,
+        Status: 0,
+        Answer: [{ name, type: 2, TTL: 60, data: "ns1.dns-host.net." }]
+      });
+    return Response.json({
+      ...base,
+      Status: 3,
+      Authority: [
+        {
+          name: "com",
+          type: 6,
+          TTL: 900,
+          data: "a.gtld-servers.net. nstld.verisign-grs.com. 1 1800 900 604800 900"
+        }
+      ]
+    });
   });
 }
 
@@ -136,6 +163,34 @@ function haltASweep(db: Db): number {
     now,
     now
   )[0].id;
+}
+
+/**
+ * An approved row taken to `releasing` the way ReleaseWorkflow does it:
+ * prepare, then the final check. Only the grace period is shortened.
+ */
+function toReleasing(agent: SweepAgent, db: Db, id: number): void {
+  db.exec(
+    "UPDATE hostnames SET release_after = ? WHERE id = ?",
+    Date.now() - 1000,
+    id
+  );
+  const prepared = agent.prepareRelease(id, getHostname(db, id)!.generation);
+  if (prepared.status !== "ready") throw new Error("not ready");
+  const at = Date.now();
+  const final = agent.recordFinalCheck({
+    hostnameId: id,
+    generation: prepared.generation,
+    startedAt: at,
+    finishedAt: at,
+    collected: {
+      kind: "evidence",
+      dns: NXDOMAIN,
+      ns: { domain: "customer-a.com", nameservers: [] },
+      lookups: []
+    }
+  });
+  if (final.status !== "releasing") throw new Error(final.status);
 }
 
 async function approve(agent: SweepAgent, id: number) {
@@ -435,8 +490,7 @@ describe("keep: PUT /hostnames/{id}/keep", () => {
     await inAgent("ke-releasing", async (agent, db) => {
       const id = classed(db, "gone.customer-a.com", "churned", NXDOMAIN);
       await approve(agent, id);
-      // As ReleaseWorkflow leaves it (step 4.4); set directly for this test.
-      db.exec("UPDATE hostnames SET state = 'releasing' WHERE id = ?", id);
+      toReleasing(agent, db, id);
       expect(
         problem(
           await api(agent, {
@@ -564,7 +618,7 @@ describe("PATCH customer_status on an approved row (§7, §10)", () => {
     await inAgent("pa-releasing", async (agent, db) => {
       const id = classed(db, "gone.customer-a.com", "churned", NXDOMAIN);
       await approve(agent, id);
-      db.exec("UPDATE hostnames SET state = 'releasing' WHERE id = ?", id);
+      toReleasing(agent, db, id);
       expect(
         problem(
           await api(agent, {
@@ -615,7 +669,7 @@ describe("import applies a customer change like PATCH (§11)", () => {
     await inAgent("im-releasing", async (agent, db) => {
       const id = classed(db, "gone.customer-a.com", "churned", NXDOMAIN);
       await approve(agent, id);
-      db.exec("UPDATE hostnames SET state = 'releasing' WHERE id = ?", id);
+      toReleasing(agent, db, id);
       const r = await api(agent, {
         route: "hostnames.import",
         body: [

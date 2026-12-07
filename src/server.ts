@@ -76,11 +76,37 @@ import {
   DAILY_SWEEP_CRON,
   RECONCILE_DELAY_MS
 } from "./config/limits";
-import { checkInstanceId, dnsErrorRetryDelayMs } from "./core/check-plan";
+import {
+  checkInstanceId,
+  dnsErrorRetryDelayMs,
+  releaseInstanceId
+} from "./core/check-plan";
 import { isAlreadyExistsError } from "./core/errors";
 import type { CheckParams } from "./workflows/check";
+import type { ReleaseParams } from "./workflows/release";
+import {
+  confirmGoneUpstream,
+  prepareRelease,
+  recordFinalCheck,
+  recordRelease,
+  recordReleaseFailure,
+  releaseDueNow,
+  releaseUpstream
+} from "./agent/release";
+import { haltedSweepId } from "./agent/sweeps";
+import { manualInventory } from "./inventory/manual";
+import type { Inventory } from "./inventory/types";
 
 export { CheckWorkflow } from "./workflows/check";
+export { ReleaseWorkflow } from "./workflows/release";
+
+export type StartReleaseResult =
+  | {
+      status: "started" | "already-running" | "start-failed";
+      generation: number;
+      instanceId: string;
+    }
+  | { status: "not-approved" | "not-due" | "halted" };
 
 export type StartSweepResult =
   | { status: "started"; sweepId: number; total: number }
@@ -241,8 +267,19 @@ export class SweepAgent extends AIChatAgent<Env, AgentState> {
         if (r.cancelled) await this.requestCheck(call.id);
         return r.reply;
       }
-      case "hostnames.approve":
-        return approveReleaseApi(db, call.id, call.ifMatch, now);
+      case "hostnames.approve": {
+        const reply = approveReleaseApi(db, call.id, call.ifMatch, now);
+        // §14: the grace timer. Reconcile starts any release it misses.
+        if (reply.kind === "json") {
+          const releaseAfter = (reply.body as { release_after: number })
+            .release_after;
+          await this.schedule(new Date(releaseAfter), "releaseDue", {
+            hostnameId: call.id,
+            releaseAfter
+          });
+        }
+        return reply;
+      }
       case "hostnames.cancel":
         return cancelReleaseApi(db, call.id, call.ifMatch, now);
       case "hostnames.keep": {
@@ -432,6 +469,125 @@ export class SweepAgent extends AIChatAgent<Env, AgentState> {
     if (!r.ok) return;
     this.syncState();
     await this.requestCheck(row.id);
+  }
+
+  // ---- Releases (DESIGN §14). RPC for ReleaseWorkflow.
+
+  /**
+   * The inventory adapter (§8): `manual` until Milestone 5. Integration
+   * tests replace this on the instance to make the adapter fail.
+   */
+  inventory(): Inventory {
+    return manualInventory(this.db, () => Date.now());
+  }
+
+  /**
+   * §14: the grace period of an approval has passed. Does nothing if the
+   * row no longer has this approval (cancelled, or approved again with its
+   * own timer). A timer that fires a little early waits.
+   */
+  async releaseDue(payload: {
+    hostnameId: number;
+    releaseAfter: number;
+  }): Promise<void> {
+    const row = getHostname(this.db, payload.hostnameId);
+    if (
+      row === null ||
+      row.state !== "approved" ||
+      row.releaseAfter !== payload.releaseAfter
+    )
+      return;
+    if (Date.now() < payload.releaseAfter) {
+      await this.schedule(
+        new Date(payload.releaseAfter),
+        "releaseDue",
+        payload
+      );
+      return;
+    }
+    await this.startRelease(payload.hostnameId);
+  }
+
+  /**
+   * Starts a ReleaseWorkflow attempt for an approved row that is due, with
+   * no halted sweep (§14). The instance id names the row's generation, so
+   * a timer and reconcile starting the same attempt collide: that is
+   * "already running", logged and not raised.
+   */
+  async startRelease(hostnameId: number): Promise<StartReleaseResult> {
+    const db = this.db;
+    const row = getHostname(db, hostnameId);
+    const due = releaseDueNow(row, Date.now(), haltedSweepId(db) !== null);
+    if (due !== "due" || row === null)
+      return { status: due === "due" ? "not-approved" : due };
+    const generation = row.generation;
+    const instanceId = releaseInstanceId(this.name, hostnameId, generation);
+    try {
+      await this.runWorkflow<ReleaseParams>(
+        "RELEASE_WORKFLOW",
+        { hostnameId, generation },
+        { id: instanceId }
+      );
+      return { status: "started", generation, instanceId };
+    } catch (e) {
+      if (isAlreadyExistsError(e)) {
+        console.log("ReleaseWorkflow already running", {
+          hostnameId,
+          generation
+        });
+        return { status: "already-running", generation, instanceId };
+      }
+      console.error("ReleaseWorkflow did not start", {
+        hostnameId,
+        generation
+      });
+      return { status: "start-failed", generation, instanceId };
+    }
+  }
+
+  prepareRelease(hostnameId: number, generation: number) {
+    return prepareRelease(this.db, hostnameId, generation, Date.now());
+  }
+
+  recordFinalCheck(input: Omit<CheckRecordInput, "sweepId">) {
+    const r = recordFinalCheck(this.db, input, Date.now());
+    this.syncState();
+    return r;
+  }
+
+  releaseUpstream(hostnameId: number, generation: number) {
+    return releaseUpstream(this.db, this.inventory(), hostnameId, generation);
+  }
+
+  confirmGoneUpstream(hostnameId: number, generation: number) {
+    return confirmGoneUpstream(
+      this.db,
+      this.inventory(),
+      hostnameId,
+      generation
+    );
+  }
+
+  recordRelease(
+    hostnameId: number,
+    generation: number,
+    upstream: "released" | "already_gone"
+  ) {
+    const r = recordRelease(
+      this.db,
+      hostnameId,
+      generation,
+      upstream,
+      Date.now()
+    );
+    this.syncState();
+    return r;
+  }
+
+  recordReleaseFailure(hostnameId: number, generation: number) {
+    const r = recordReleaseFailure(this.db, hostnameId, generation, Date.now());
+    this.syncState();
+    return r;
   }
 
   /** Scheduled after a DNS error. Skipped if a newer check was requested since. */

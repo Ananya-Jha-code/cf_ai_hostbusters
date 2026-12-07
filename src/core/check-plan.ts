@@ -18,11 +18,33 @@ export function checkInstanceId(
   hostnameId: number,
   generation: number
 ): string {
+  return instanceId(visitorId, `${hostnameId}`, hostnameId, generation);
+}
+
+/**
+ * `${visitorId}-r${hostnameId}-g${generation}` (§14): a ReleaseWorkflow
+ * attempt. Its `prepare` step bumps the generation, so each attempt after
+ * a failure has a new id, while two starts of the same attempt collide.
+ */
+export function releaseInstanceId(
+  visitorId: string,
+  hostnameId: number,
+  generation: number
+): string {
+  return instanceId(visitorId, `r${hostnameId}`, hostnameId, generation);
+}
+
+function instanceId(
+  visitorId: string,
+  middle: string,
+  hostnameId: number,
+  generation: number
+): string {
   for (const n of [hostnameId, generation]) {
     if (!Number.isSafeInteger(n) || n < 0)
       throw new Error("ids must be non-negative integers");
   }
-  const id = `${visitorId}-${hostnameId}-g${generation}`;
+  const id = `${visitorId}-${middle}-g${generation}`;
   if (
     visitorId === "" ||
     !INSTANCE_ID.test(id) ||

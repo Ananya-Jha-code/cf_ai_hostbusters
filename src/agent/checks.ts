@@ -71,7 +71,9 @@ export function recordCheck(
 export function recordCheckWithin(
   db: Db,
   input: CheckRecordInput,
-  now: number
+  now: number,
+  /** The event reason for a state change; ReleaseWorkflow's final check says so. */
+  reason = "check"
 ): RecordOutcome {
   // 1. The evidence must belong to the check now current.
   const row = getHostname(db, input.hostnameId);
@@ -175,7 +177,7 @@ export function recordCheckWithin(
   if (nextClass !== null) {
     const result = applyTransitionWithin(db, row.id, nextClass, "system", row, {
       now,
-      reason: "check",
+      reason,
       checkId
     });
     if (result.ok) {

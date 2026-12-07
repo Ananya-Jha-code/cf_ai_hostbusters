@@ -4,6 +4,7 @@ import { describe, expect, it } from "vitest";
 import {
   checkInstanceId,
   dnsErrorRetryDelayMs,
+  releaseInstanceId,
   selectStuckChecks
 } from "../src/core/check-plan";
 
@@ -31,6 +32,23 @@ describe("checkInstanceId", () => {
 
   it.each([-1, 1.5, Number.NaN])("refuses hostname id %d", (id) => {
     expect(() => checkInstanceId("v0abc", id, 1)).toThrow();
+  });
+});
+
+describe("releaseInstanceId", () => {
+  it("is visitor-r<hostname>-g<generation>, apart from check ids", () => {
+    expect(releaseInstanceId("v0abc", 12, 3)).toBe("v0abc-r12-g3");
+    expect(releaseInstanceId("v0abc", 12, 3)).not.toBe(
+      checkInstanceId("v0abc", 12, 3)
+    );
+  });
+
+  it("follows the same Workflows rules", () => {
+    expect(() => releaseInstanceId("-abc", 1, 1)).toThrow();
+    expect(() => releaseInstanceId("v0abc", -1, 1)).toThrow();
+    expect(() =>
+      releaseInstanceId(`v${"a".repeat(90)}`, 123456, 1234567)
+    ).toThrow();
   });
 });
 
