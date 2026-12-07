@@ -177,6 +177,13 @@ const MIGRATIONS: readonly (readonly string[])[] = [
       at INTEGER NOT NULL
     )`,
     `CREATE INDEX sweep_events_sweep ON sweep_events (sweep_id, id)`
+  ],
+  // 7: release approval (§7, §14). Failed release attempts in a row, set
+  // only through transition(); and the review time on keep events, which
+  // the CHECK allows on no other event.
+  [
+    `ALTER TABLE hostnames ADD COLUMN release_failures INTEGER NOT NULL DEFAULT 0 CHECK (release_failures >= 0)`,
+    `ALTER TABLE events ADD COLUMN kept_until INTEGER CHECK (kept_until IS NULL OR to_state = 'kept')`
   ]
 ];
 

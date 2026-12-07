@@ -197,7 +197,7 @@ export function applyTransitionWithin(
   const updated = db.exec(
     `UPDATE hostnames
         SET state = ?, version = ?, generation = ?, approved_from = ?, release_after = ?,
-            kept_until = ?, updated_at = ?
+            kept_until = ?, release_failures = ?, updated_at = ?
       WHERE id = ? AND generation = ? AND state = ? AND version = ?
       RETURNING id`,
     u.state,
@@ -206,6 +206,7 @@ export function applyTransitionWithin(
     u.approvedFrom,
     u.releaseAfter,
     u.keptUntil,
+    u.releaseFailures,
     ctx.now,
     id,
     where.generation,
@@ -494,12 +495,13 @@ function insertEvent(
     actor: Actor;
     reason: string;
     checkId: number | null;
+    keptUntil: number | null;
     at: number;
   }
 ): void {
   db.exec(
-    `INSERT INTO events (hostname_id, generation, from_state, to_state, actor, reason, check_id, at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO events (hostname_id, generation, from_state, to_state, actor, reason, check_id, kept_until, at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     hostnameId,
     event.generation,
     event.fromState,
@@ -507,6 +509,7 @@ function insertEvent(
     event.actor,
     event.reason,
     event.checkId,
+    event.keptUntil,
     event.at
   );
 }
@@ -571,7 +574,8 @@ function snapshot(row: HostnameRow): RowSnapshot {
     version: row.version,
     approvedFrom: row.approvedFrom,
     releaseAfter: row.releaseAfter,
-    keptUntil: row.keptUntil
+    keptUntil: row.keptUntil,
+    releaseFailures: row.releaseFailures
   };
 }
 

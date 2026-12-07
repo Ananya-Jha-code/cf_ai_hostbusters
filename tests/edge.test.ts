@@ -172,18 +172,38 @@ describe("routes, bodies and params", () => {
     expect(na.headers.get("allow")).toBe("POST");
   });
 
-  it("M4 routes are not registered yet", async () => {
-    for (const path of [
-      "/api/v1/hostnames/1/release-approval",
-      "/api/v1/hostnames/1/keep"
-    ]) {
+  it("the Milestone 4 routes reach their handlers", async () => {
+    const c = await cookieFor();
+    for (const [method, path, name, body] of [
+      ["PUT", "/api/v1/hostnames/1/release-approval", "hostnames.approve"],
+      ["DELETE", "/api/v1/hostnames/1/release-approval", "hostnames.cancel"],
+      ["PUT", "/api/v1/hostnames/1/keep", "hostnames.keep", '{"days":7}'],
+      ["POST", "/api/v1/sweeps/1/acknowledge", "sweeps.acknowledge"]
+    ] as const) {
       const res = await handleEdge(
-        req("PUT", path, { origin: BASE, body: "{}" }),
+        req(method, path, { origin: BASE, cookie: c.header, body }),
         ENV,
-        deps()
+        deps({ [name]: ok })
       );
-      expect(res.status).toBe(404);
+      expect(res.status, `${method} ${path}`).toBe(200);
+      expect(await res.json()).toMatchObject({
+        params: { id: "1" },
+        body: body === undefined ? null : { days: 7 }
+      });
     }
+  });
+
+  it("keep takes a JSON body; approve, cancel and acknowledge do not", async () => {
+    const c = await cookieFor();
+    const res = await handleEdge(
+      req("PUT", "/api/v1/hostnames/1/keep", {
+        origin: BASE,
+        cookie: c.header
+      }),
+      ENV,
+      deps({ "hostnames.keep": ok })
+    );
+    expect(res.status).toBe(415);
   });
 
   it("a body route passes the parsed JSON", async () => {

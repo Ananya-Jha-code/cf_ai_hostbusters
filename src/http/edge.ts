@@ -40,7 +40,7 @@ interface ApiRoute extends RouteSpec {
   body?: true;
 }
 
-/** §11. Release approval and keep arrive in Milestone 4. */
+/** §11. */
 export const API_ROUTES = [
   { name: "session", method: "GET", path: "/api/v1/session" },
   { name: "settings.get", method: "GET", path: "/api/v1/settings" },
@@ -74,6 +74,22 @@ export const API_ROUTES = [
     method: "POST",
     path: "/api/v1/hostnames/{id}/check"
   },
+  {
+    name: "hostnames.approve",
+    method: "PUT",
+    path: "/api/v1/hostnames/{id}/release-approval"
+  },
+  {
+    name: "hostnames.cancel",
+    method: "DELETE",
+    path: "/api/v1/hostnames/{id}/release-approval"
+  },
+  {
+    name: "hostnames.keep",
+    method: "PUT",
+    path: "/api/v1/hostnames/{id}/keep",
+    body: true
+  },
   { name: "sweeps.start", method: "POST", path: "/api/v1/sweeps" },
   { name: "sweeps.get", method: "GET", path: "/api/v1/sweeps/{id}" },
   {
@@ -94,6 +110,9 @@ export type RouteName =
   | "hostnames.checks"
   | "hostnames.events"
   | "hostnames.check"
+  | "hostnames.approve"
+  | "hostnames.cancel"
+  | "hostnames.keep"
   | "sweeps.start"
   | "sweeps.get"
   | "sweeps.acknowledge";

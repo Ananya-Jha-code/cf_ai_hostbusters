@@ -35,6 +35,7 @@ export function hostnameView(row: HostnameRow, latestCheckId: number | null) {
     release_after: row.releaseAfter,
     approved_from: row.approvedFrom,
     kept_until: row.keptUntil,
+    release_failures: row.releaseFailures,
     created_at: row.createdAt,
     updated_at: row.updatedAt
   };
@@ -87,6 +88,7 @@ export function eventView(e: StoredEvent) {
     actor: e.actor,
     reason: e.reason,
     check_id: e.checkId,
+    kept_until: e.keptUntil,
     at: e.at
   };
 }

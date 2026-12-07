@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   DEMO_GRACE_MS,
+  GRACE_DAYS_ABANDONED,
+  GRACE_DAYS_CAPTIVE,
   KEEP_DAYS,
   RELEASE_MAX_FAILED_ATTEMPTS
 } from "../src/config/limits";
@@ -65,6 +67,27 @@ describe("graceMs (§14)", () => {
     for (const c of ["suspect", "abandoned", "captive"] as const)
       expect(graceMs(demo, c)).toBe(DEMO_GRACE_MS);
     expect(DEMO_GRACE_MS).toBe(60_000);
+  });
+});
+
+describe("only demo mode gives a grace under 1 day", () => {
+  it("every valid non-demo setting and class: at least 1 day", () => {
+    for (let a = GRACE_DAYS_ABANDONED.min; a <= GRACE_DAYS_ABANDONED.max; a++)
+      for (let c = GRACE_DAYS_CAPTIVE.min; c <= GRACE_DAYS_CAPTIVE.max; c++)
+        for (const cls of ["suspect", "abandoned", "captive"] as const) {
+          const s = {
+            graceDaysAbandoned: a,
+            graceDaysCaptive: c,
+            demoMode: false
+          };
+          expect(graceMs(s, cls)).toBeGreaterThanOrEqual(DAY);
+          expect(releaseAfter(NOW, s, cls) - NOW).toBeGreaterThanOrEqual(DAY);
+        }
+  });
+
+  it("the settings' minimums are 1 day, and the defaults 7 and 1", () => {
+    expect(GRACE_DAYS_ABANDONED).toMatchObject({ min: 1, default: 7 });
+    expect(GRACE_DAYS_CAPTIVE).toMatchObject({ min: 1, default: 1 });
   });
 });
 

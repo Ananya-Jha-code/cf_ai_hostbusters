@@ -17,6 +17,7 @@ import {
 } from "./agent/checks";
 import { storageDb } from "./agent/db";
 import {
+  applyTransition,
   bumpGeneration,
   countByState,
   getHostname,
@@ -30,6 +31,8 @@ import {
 import { migrate } from "./agent/schema";
 import {
   acknowledgeSweepApi,
+  approveReleaseApi,
+  cancelReleaseApi,
   checksApi,
   consumeRateLimit,
   eventsApi,
@@ -38,6 +41,7 @@ import {
   getSweepApi,
   importApi,
   jsonReply,
+  keepHostnameApi,
   listApi,
   patchHostnameApi,
   problemReply,
@@ -98,6 +102,9 @@ const WRITE_ROUTES: ReadonlySet<ApiCall["route"]> = new Set([
   "hostnames.import",
   "hostnames.patch",
   "hostnames.check",
+  "hostnames.approve",
+  "hostnames.cancel",
+  "hostnames.keep",
   "sweeps.start",
   "sweeps.acknowledge"
 ]);
@@ -223,8 +230,26 @@ export class SweepAgent extends AIChatAgent<Env, AgentState> {
         return listApi(db, call);
       case "hostnames.get":
         return getHostnameApi(db, call.id, call.ifNoneMatch);
-      case "hostnames.patch":
-        return patchHostnameApi(db, call.id, call.ifMatch, call.body, now);
+      case "hostnames.patch": {
+        const r = patchHostnameApi(db, call.id, call.ifMatch, call.body, now);
+        // §7: an approval cancelled by a customer status change is
+        // followed by a check under the new status.
+        if (r.cancelled) await this.requestCheck(call.id);
+        return r.reply;
+      }
+      case "hostnames.approve":
+        return approveReleaseApi(db, call.id, call.ifMatch, now);
+      case "hostnames.cancel":
+        return cancelReleaseApi(db, call.id, call.ifMatch, now);
+      case "hostnames.keep": {
+        const r = keepHostnameApi(db, call.id, call.ifMatch, call.body, now);
+        if (r.keptUntil !== null)
+          await this.schedule(new Date(r.keptUntil), "reviewKept", {
+            hostnameId: call.id,
+            keptUntil: r.keptUntil
+          });
+        return r.reply;
+      }
       case "hostnames.checks":
         return checksApi(db, call);
       case "hostnames.events":
@@ -366,6 +391,43 @@ export class SweepAgent extends AIChatAgent<Env, AgentState> {
       }
     }
     return result;
+  }
+
+  /**
+   * §7: a Keep's review date has come. kept -> unknown by the schedule
+   * actor, then a check under the current settings. Does nothing if the
+   * row is no longer kept with this review time: a later Keep scheduled
+   * its own review, and any other change ended the Keep.
+   */
+  async reviewKept(payload: {
+    hostnameId: number;
+    keptUntil: number;
+  }): Promise<void> {
+    const db = this.db;
+    const row = getHostname(db, payload.hostnameId);
+    if (
+      row === null ||
+      row.state !== "kept" ||
+      row.keptUntil !== payload.keptUntil
+    )
+      return;
+    const now = Date.now();
+    // A timer that fires a little early waits for the review time.
+    if (now < payload.keptUntil) {
+      await this.schedule(new Date(payload.keptUntil), "reviewKept", payload);
+      return;
+    }
+    const r = applyTransition(
+      db,
+      row.id,
+      "unknown",
+      "schedule",
+      { generation: row.generation, state: row.state, version: row.version },
+      { now, reason: "review-date" }
+    );
+    if (!r.ok) return;
+    this.syncState();
+    await this.requestCheck(row.id);
   }
 
   /** Scheduled after a DNS error. Skipped if a newer check was requested since. */

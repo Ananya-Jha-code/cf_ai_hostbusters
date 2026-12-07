@@ -43,6 +43,7 @@ function row(over: Partial<HostnameRow> = {}): HostnameRow {
     checkRequestedAt: null,
     createdAt: NOW - 10 * DAY,
     updatedAt: NOW - 60_000,
+    releaseFailures: 0,
     ...over
   };
 }

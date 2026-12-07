@@ -59,6 +59,8 @@ function rowIn(
     approvedFrom: inApproval ? APPROVED_FROM : null,
     releaseAfter: inApproval ? NOW - HOUR : null,
     keptUntil: state === "kept" ? NOW - HOUR : null,
+    // Two failed attempts so far, so resets and increments are visible.
+    releaseFailures: inApproval ? 2 : 0,
     ...overrides
   };
 }
@@ -404,7 +406,8 @@ describe("updates and events", () => {
         generation: 0,
         approvedFrom: null,
         releaseAfter: null,
-        keptUntil: null
+        keptUntil: null,
+        releaseFailures: 0
       },
       event: {
         generation: 0,
@@ -413,6 +416,7 @@ describe("updates and events", () => {
         actor: "model",
         reason: "import",
         checkId: null,
+        keptUntil: null,
         at: NOW
       }
     });
@@ -430,7 +434,8 @@ describe("updates and events", () => {
         generation: 3,
         approvedFrom: null,
         releaseAfter: null,
-        keptUntil: null
+        keptUntil: null,
+        releaseFailures: 0
       },
       event: {
         generation: 3,
@@ -439,6 +444,7 @@ describe("updates and events", () => {
         actor: "system",
         reason: "check",
         checkId: CHECK_ID,
+        keptUntil: null,
         at: NOW
       }
     });
@@ -574,6 +580,75 @@ describe("release-failed-repeatedly: the system cancels after failed attempts", 
   it("not by the schedule or model actors", () => {
     rejected(run("approved", APPROVED_FROM, "schedule", { reason }));
     rejected(run("approved", APPROVED_FROM, "model", { reason }));
+  });
+});
+
+describe("release_failures: failed release attempts in a row", () => {
+  it("a failed release adds one, and keeps the approval", () => {
+    expect(
+      run("releasing", "approved", "system", { reason: "release-failed" })
+    ).toMatchObject({
+      update: { state: "approved", releaseFailures: 3 }
+    });
+  });
+
+  it("beginning a release keeps the count", () => {
+    expect(run("approved", "releasing", "system")).toMatchObject({
+      update: { releaseFailures: 2 }
+    });
+  });
+
+  it("a successful release resets it", () => {
+    expect(run("releasing", "released", "system")).toMatchObject({
+      update: { releaseFailures: 0 }
+    });
+  });
+
+  it("a cancel resets it: the user's, a PATCH's, a re-check's, the cap's", () => {
+    expect(run("approved", APPROVED_FROM, "user")).toMatchObject({
+      update: { releaseFailures: 0 }
+    });
+    expect(
+      run("approved", APPROVED_FROM, "user", {
+        reason: "customer-status-changed"
+      })
+    ).toMatchObject({ update: { releaseFailures: 0 } });
+    expect(run("approved", "drifted", "system")).toMatchObject({
+      update: { releaseFailures: 0 }
+    });
+    expect(
+      run("approved", APPROVED_FROM, "system", {
+        reason: "release-failed-repeatedly"
+      })
+    ).toMatchObject({ update: { releaseFailures: 0 } });
+  });
+
+  it("a new approval resets it", () => {
+    expect(
+      run("captive", "approved", "user", {}, { releaseFailures: 4 })
+    ).toMatchObject({ update: { releaseFailures: 0 } });
+  });
+});
+
+describe("events carry kept_until on keep only", () => {
+  it("keep: the event has the review time", () => {
+    expect(run("captive", "kept", "user")).toMatchObject({
+      event: { toState: "kept", keptUntil: FULL_CTX.keptUntil }
+    });
+  });
+
+  it("any other change: null, even with keptUntil in the context", () => {
+    for (const [from, to, actor] of [
+      ["captive", "approved", "user"],
+      ["kept", "unknown", "schedule"],
+      ["approved", "releasing", "system"],
+      ["unknown", "healthy", "system"]
+    ] as const) {
+      const r = run(from, to, actor);
+      expect(r.ok && !r.noop && r.event.keptUntil, `${from} -> ${to}`).toBe(
+        null
+      );
+    }
   });
 });
 

@@ -28,7 +28,8 @@ const HOSTNAME = {
   last_checked_at: 1_796_100_000_000,
   check_requested_at: 1_796_099_000_000,
   created_at: 1_795_000_000_000,
-  updated_at: 1_796_100_000_000
+  updated_at: 1_796_100_000_000,
+  release_failures: 0
 };
 
 describe("parseHostnameRow", () => {
@@ -52,7 +53,8 @@ describe("parseHostnameRow", () => {
       lastCheckedAt: 1_796_100_000_000,
       checkRequestedAt: 1_796_099_000_000,
       createdAt: 1_795_000_000_000,
-      updatedAt: 1_796_100_000_000
+      updatedAt: 1_796_100_000_000,
+      releaseFailures: 0
     });
   });
 
@@ -142,6 +144,7 @@ describe("parseEventRow", () => {
     actor: "user",
     reason: "import",
     check_id: null,
+    kept_until: null,
     at: 5
   };
 
@@ -155,6 +158,7 @@ describe("parseEventRow", () => {
       actor: "user",
       reason: "import",
       checkId: null,
+      keptUntil: null,
       at: 5
     });
   });
