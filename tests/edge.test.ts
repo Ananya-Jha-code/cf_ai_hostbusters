@@ -4,7 +4,7 @@
 import { describe, expect, it, vi } from "vitest";
 import { newVisitorId, signVisitor, VISITOR_COOKIE } from "../src/http/cookie";
 import { handleEdge, type ApiHandler, type EdgeDeps } from "../src/http/edge";
-import type { IpRateLimiter } from "../src/http/ip-limit";
+import { resetLimiterWarnings, type IpRateLimiter } from "../src/http/ip-limit";
 
 const SECRET = "test-secret-0123456789abcdef0123456789abcdef";
 
@@ -134,16 +134,35 @@ describe("per-IP limit on /api/* (§17)", () => {
     expect(keys).toHaveLength(1);
   });
 
-  it("a missing binding is 500 server-misconfigured", async () => {
-    const res = await handleEdge(
-      req("GET", "/api/v1/session"),
-      { COOKIE_SECRET: SECRET },
-      deps()
+  it("a missing binding (Workers Free plan): requests are served, and a warning is logged once", async () => {
+    resetLimiterWarnings();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const handler = vi.fn(ok);
+    const c = await cookieFor();
+    for (let i = 0; i < 3; i++) {
+      const res = await handleEdge(
+        req("POST", "/api/v1/sweeps", { origin: BASE, cookie: c.header }),
+        { COOKIE_SECRET: SECRET },
+        deps({ "sweeps.start": handler })
+      );
+      expect(res.status).toBe(200);
+    }
+    expect(handler).toHaveBeenCalledTimes(3);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toMatch(
+      /API_RATE_LIMITER is missing: per-IP limits are off/
     );
-    expect(res.status).toBe(500);
-    expect(await problemOf(res)).toMatchObject({
-      type: "/problems/server-misconfigured"
-    });
+    warn.mockRestore();
+  });
+
+  it("with the binding, the same request is limited", async () => {
+    const c = await cookieFor();
+    const res = await handleEdge(
+      req("POST", "/api/v1/sweeps", { origin: BASE, cookie: c.header }),
+      { COOKIE_SECRET: SECRET, API_RATE_LIMITER: limiter(() => false).binding },
+      deps({ "sweeps.start": ok })
+    );
+    expect(res.status).toBe(429);
   });
 
   it("/agents/* is not counted here: chat turns are limited in the agent", async () => {

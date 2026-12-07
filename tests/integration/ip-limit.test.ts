@@ -5,7 +5,8 @@
 // on timing or on other tests.
 import { exports, env } from "cloudflare:workers";
 import { runInDurableObject } from "cloudflare:test";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { resetLimiterWarnings } from "../../src/http/ip-limit";
 import { PER_IP_API_LIMIT, PER_IP_CHAT_LIMIT } from "../../src/config/limits";
 import type { SweepAgent } from "../../src/server";
 import { scriptedModel } from "../helpers/mock-model";
@@ -104,5 +105,36 @@ describe("per-IP limit on chat turns", () => {
     await client.useModel(scriptedModel([{ text: "hello back" }]));
     expect(streamedText(await send(client, "r1", "hello"))).toBe("hello back");
     expect(await turnCount(client)).toBe(1);
+  });
+
+  it("without the binding (Workers Free plan): the turn goes on, and a warning is logged", async () => {
+    const ip = "203.0.113.34";
+    await spend(env.CHAT_RATE_LIMITER, ip, PER_IP_CHAT_LIMIT.limit);
+    client = await openChat({ ip });
+    // This agent's env without CHAT_RATE_LIMITER, as on a plan without it.
+    await runInDurableObject(
+      env.SweepAgent.get(env.SweepAgent.idFromName(client.visitorId)),
+      (agent: SweepAgent) => {
+        const { CHAT_RATE_LIMITER: _gone, ...rest } = (
+          agent as unknown as { env: Env }
+        ).env;
+        Object.defineProperty(agent, "env", {
+          value: rest,
+          configurable: true,
+          writable: true
+        });
+      }
+    );
+    resetLimiterWarnings();
+    const warn = vi.spyOn(console, "warn");
+    await client.useModel(scriptedModel([{ text: "still here" }]));
+    expect(streamedText(await send(client, "r1", "hello"))).toBe("still here");
+    expect(await turnCount(client)).toBe(1);
+    expect(
+      warn.mock.calls.some((c) =>
+        String(c[0]).includes("CHAT_RATE_LIMITER is missing")
+      )
+    ).toBe(true);
+    warn.mockRestore();
   });
 });

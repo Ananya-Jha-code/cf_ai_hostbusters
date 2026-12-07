@@ -5,7 +5,7 @@ import {
   type ConnectionContext,
   type WSMessage
 } from "agents";
-import { clientIp } from "./http/ip-limit";
+import { clientIp, warnMissingLimiter } from "./http/ip-limit";
 import { admitChatFrame, WIRE } from "./ai/gate";
 import { AIChatAgent, type OnChatMessageOptions } from "@cloudflare/ai-chat";
 import {
@@ -235,12 +235,12 @@ export class SweepAgent extends AIChatAgent<Env, AgentState> {
 
   /** The per-IP chat limit: null if this turn may go on, else the reason. */
   private async chatIpLimit(connection: Connection): Promise<string | null> {
-    const limiter = this.env.CHAT_RATE_LIMITER;
+    // On the Workers Free plan the binding may not exist: then the
+    // per-visitor turn limits and the daily AI budget are what limit chat.
+    const limiter = this.env.CHAT_RATE_LIMITER as RateLimit | undefined;
     if (limiter === undefined) {
-      console.error(
-        "the CHAT_RATE_LIMITER binding is missing; see docs/RUNBOOK.md"
-      );
-      return "chat is not available";
+      warnMissingLimiter("CHAT_RATE_LIMITER");
+      return null;
     }
     const state = connection.state as { ip?: unknown } | null;
     const ip = typeof state?.ip === "string" ? state.ip : "unknown";

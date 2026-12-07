@@ -1,8 +1,9 @@
 // The Worker's request pipeline (DESIGN §9, §11, §17). Every request that
 // reaches the Worker comes through here; static assets are served before it.
 //
-// /api/*: the per-IP limit (429; a missing binding is 500), counted before
-//   anything else, so probing unknown paths counts too.
+// /api/*: the per-IP limit (429), counted before anything else, so probing
+//   unknown paths counts too. Without the binding (it may not exist on the
+//   Workers Free plan) the limit is skipped, with a warning logged once.
 // /api/v1/*: route (404, 405) -> Origin on state-changing methods (403)
 //   -> COOKIE_SECRET present (500) -> visitor: none issues a new one, an
 //   invalid cookie is 401 and cleared -> JSON body where the route has one
@@ -17,7 +18,7 @@
 // tested without the SDK.
 
 import { API_MAX_BODY_BYTES, PER_IP_API_LIMIT } from "../config/limits";
-import { clientIp, type IpRateLimiter } from "./ip-limit";
+import { clientIp, warnMissingLimiter, type IpRateLimiter } from "./ip-limit";
 import { readJsonBody } from "./body";
 import {
   clearVisitorCookie,
@@ -163,9 +164,10 @@ async function handleApi(
 ): Promise<Response> {
   // §17: per IP, first, so a flood is turned away before any other work.
   const limiter = env.API_RATE_LIMITER;
-  if (limiter === undefined)
-    return misconfigured("the API_RATE_LIMITER binding is missing");
-  const { success } = await limiter.limit({ key: clientIp(request.headers) });
+  if (limiter === undefined) warnMissingLimiter("API_RATE_LIMITER");
+  const success =
+    limiter === undefined ||
+    (await limiter.limit({ key: clientIp(request.headers) })).success;
   if (!success) {
     return problem(
       429,
@@ -336,9 +338,7 @@ function withApiHeaders(
   return out;
 }
 
-function misconfigured(
-  what = "COOKIE_SECRET is missing or too short"
-): Response {
-  console.error(`${what}; see docs/RUNBOOK.md`);
+function misconfigured(): Response {
+  console.error("COOKIE_SECRET is missing or too short; see docs/RUNBOOK.md");
   return problem(500, "server-misconfigured");
 }
