@@ -16,6 +16,7 @@
 //                       second call finds the row released and writes nothing
 //   recordReleaseFailure the same compare-and-set on releasing
 
+import { RELEASING_STUCK_AFTER_MS } from "../config/limits";
 import { afterReleaseFailure } from "../core/release";
 import type { InventoryItem, Inventory } from "../inventory/types";
 import { recordCheckWithin, type CheckRecordInput } from "./checks";
@@ -178,16 +179,23 @@ export type RecordReleaseResult =
   | { status: "released" }
   | { status: "already-recorded" | "stale" };
 
+const RELEASE_REASON = {
+  released: "released",
+  already_gone: "already-gone",
+  confirmed_gone: "confirmed-gone"
+} as const;
+
 /**
  * §14 `record`: `releasing` to `released`, citing the final check. Reason
- * `released`, or `already-gone` when the adapter found it gone already
- * (a second delete, or an earlier attempt that removed it).
+ * `released`, `already-gone` when the adapter found it gone already (a
+ * second delete, or an earlier attempt that removed it), or
+ * `confirmed-gone` when reconcile confirmed a stuck release.
  */
 export function recordRelease(
   db: Db,
   hostnameId: number,
   generation: number,
-  upstream: "released" | "already_gone",
+  upstream: keyof typeof RELEASE_REASON,
   now: number
 ): RecordReleaseResult {
   return db.transaction((): RecordReleaseResult => {
@@ -207,7 +215,7 @@ export function recordRelease(
       expected(row),
       {
         now,
-        reason: upstream === "already_gone" ? "already-gone" : "released",
+        reason: RELEASE_REASON[upstream],
         checkId
       }
     );
@@ -269,6 +277,27 @@ export function recordReleaseFailure(
       throw new Error(`release failure cap: ${cancel.error}: ${cancel.detail}`);
     return { status: "cancelled", failures };
   });
+}
+
+/** §14 reconcile: approved rows whose grace period has passed. */
+export function findDueApprovals(db: Db, now: number): number[] {
+  return db
+    .exec<{ id: number }>(
+      `SELECT id FROM hostnames WHERE state = 'approved' AND release_after <= ? ORDER BY id`,
+      now
+    )
+    .map((r) => r.id);
+}
+
+/** §14 reconcile: rows `releasing` for more than 10 minutes (their run stopped). */
+export function findStuckReleasing(
+  db: Db,
+  now: number
+): { id: number; generation: number }[] {
+  return db.exec<{ id: number; generation: number }>(
+    `SELECT id, generation FROM hostnames WHERE state = 'releasing' AND updated_at < ? ORDER BY id`,
+    now - RELEASING_STUCK_AFTER_MS
+  );
 }
 
 /** Rows ReleaseWorkflow should start now: approved, due, and no halted sweep. */

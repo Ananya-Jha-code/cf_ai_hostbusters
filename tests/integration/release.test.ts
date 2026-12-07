@@ -670,3 +670,172 @@ describe("fixture: the cap on failed attempts", () => {
     });
   });
 });
+
+/**
+ * A row taken to `releasing` the way ReleaseWorkflow does it (prepare,
+ * then the final check), whose workflow then stopped: `updated_at` is
+ * moved back past the 10-minute limit.
+ */
+function stuckReleasing(agent: SweepAgent, db: Db, id: number): number {
+  const prepared = agent.prepareRelease(id, getHostname(db, id)!.generation);
+  if (prepared.status !== "ready") throw new Error("not ready");
+  const at = Date.now();
+  const final = agent.recordFinalCheck({
+    hostnameId: id,
+    generation: prepared.generation,
+    startedAt: at,
+    finishedAt: at,
+    collected: {
+      kind: "evidence",
+      dns: NXDOMAIN,
+      ns: { domain: HOST, nameservers: [] },
+      lookups: []
+    }
+  });
+  if (final.status !== "releasing") throw new Error(final.status);
+  db.exec(
+    "UPDATE hostnames SET updated_at = ? WHERE id = ?",
+    Date.now() - 11 * 60_000,
+    id
+  );
+  return final.checkId;
+}
+
+describe("reconcile (§14): approved past due, and stuck releasing", () => {
+  it("an approved row past due with no run (a lost timer) is started, and released", async () => {
+    mockDoh();
+    const name = "rc-due";
+    const id = await approvedAndDue(name);
+    const results = await inAgent(name, (agent) => agent.reconcileReleases());
+    expect(results).toEqual([
+      expect.objectContaining({ id, action: "start", status: "started" })
+    ]);
+    await waitFor((results[0] as { instanceId: string }).instanceId);
+    await inAgent(name, (_a, db) =>
+      expect(getHostname(db, id)!.state).toBe("released")
+    );
+  });
+
+  it("reconcile keeps itself scheduled while an approved row is due", async () => {
+    const name = "rc-sched";
+    const id = await approvedAndDue(name);
+    await inAgent(name, async (agent, db) => {
+      // A halted sweep: the row stays due, so reconcile must come back.
+      db.exec(
+        `INSERT INTO sweeps (started_at, finished_at, requested_by, total, halted_reason, etag_seq)
+         VALUES (1, 1, 'system', 0, 'circuit-breaker', 1)`
+      );
+      await agent.reconcile();
+      expect(getHostname(db, id)!.state).toBe("approved");
+      expect(
+        agent.getSchedules().filter((s) => s.callback === "reconcile")
+      ).toHaveLength(1);
+    });
+  });
+
+  it("a release run already in flight is 'already running', not a second release", async () => {
+    mockDoh();
+    const name = "rc-dup";
+    const id = await approvedAndDue(name);
+    const [started, reconciled] = await inAgent(name, async (agent) => [
+      await agent.startRelease(id),
+      await agent.reconcileReleases()
+    ]);
+    expect(reconciled).toEqual([
+      expect.objectContaining({
+        id,
+        action: "start",
+        status: "already-running"
+      })
+    ]);
+    await waitFor((started as { instanceId: string }).instanceId);
+    await inAgent(name, (_a, db) =>
+      expect(
+        events(db, id).filter((e) => e.toState === "released")
+      ).toHaveLength(1)
+    );
+  });
+
+  it("stuck releasing and gone upstream: released, citing the final check", async () => {
+    const name = "rc-stuck-gone";
+    const id = await approvedAndDue(name);
+    await inAgent(name, async (agent, db) => {
+      const checkId = stuckReleasing(agent, db, id);
+      // The adapter removed it, then the run stopped before recording.
+      await agent.inventory().release({ hostname: HOST, ref: String(id) }, 0);
+      expect(await agent.reconcileReleases()).toEqual([
+        { id, action: "confirm", status: "released" }
+      ]);
+      expect(getHostname(db, id)!.state).toBe("released");
+      expect(events(db, id).at(-1)).toMatchObject({
+        fromState: "releasing",
+        toState: "released",
+        actor: "system",
+        reason: "confirmed-gone",
+        checkId
+      });
+    });
+  });
+
+  it("stuck releasing and still listed: back to approved, one more failure", async () => {
+    const name = "rc-stuck-listed";
+    const id = await approvedAndDue(name);
+    await inAgent(name, async (agent, db) => {
+      stuckReleasing(agent, db, id);
+      const r = await agent.reconcileReleases();
+      expect(r).toEqual([{ id, action: "confirm", status: "retry" }]);
+      expect(getHostname(db, id)).toMatchObject({
+        state: "approved",
+        releaseFailures: 1
+      });
+      expect(events(db, id).at(-1)).toMatchObject({
+        fromState: "releasing",
+        toState: "approved",
+        reason: "release-failed"
+      });
+    });
+  });
+
+  it("stuck and still listed at the 5th failure: the approval is cancelled", async () => {
+    const name = "rc-stuck-cap";
+    const id = await approvedAndDue(name);
+    await inAgent(name, async (agent, db) => {
+      db.exec("UPDATE hostnames SET release_failures = 4 WHERE id = ?", id);
+      stuckReleasing(agent, db, id);
+      expect(await agent.reconcileReleases()).toEqual([
+        { id, action: "confirm", status: "cancelled" }
+      ]);
+      expect(getHostname(db, id)).toMatchObject({
+        state: "abandoned",
+        releaseFailures: 0
+      });
+    });
+  });
+
+  it("releasing for less than 10 minutes is left to its run", async () => {
+    const name = "rc-recent";
+    const id = await approvedAndDue(name);
+    await inAgent(name, async (agent, db) => {
+      stuckReleasing(agent, db, id);
+      db.exec(
+        "UPDATE hostnames SET updated_at = ? WHERE id = ?",
+        Date.now() - 9 * 60_000,
+        id
+      );
+      expect(await agent.reconcileReleases()).toEqual([]);
+      expect(getHostname(db, id)!.state).toBe("releasing");
+    });
+  });
+
+  it("an approved row not yet due is left to its timer", async () => {
+    await inAgent("rc-notdue", async (agent, db) => {
+      const id = classed(db);
+      await api(agent, {
+        route: "hostnames.approve",
+        id,
+        ifMatch: await etagOf(agent, id)
+      });
+      expect(await agent.reconcileReleases()).toEqual([]);
+    });
+  });
+});

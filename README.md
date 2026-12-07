@@ -1,5 +1,11 @@
 # cf_ai_hostbusters
 
+## Status
+
+Milestones 0 to 3 are done; Milestone 4 (release approval, `ReleaseWorkflow`, reconcile, circuit breaker) is in progress. In `manual` mode a release changes only HostBusters' own records and is labelled simulated.
+
+**Next**, deferred from Milestone 4 (see `docs/DESIGN.md` section 19): `propose_release` and its chat card, with `system.v3` and an eval rerun; and the 6-hour re-check of approved rows during grace. Until then, releases are approved only in the hostname drawer.
+
 ## Trying the API
 
 Start the dev server with `npm run dev`. It needs `COOKIE_SECRET` in `.dev.vars` (see `docs/RUNBOOK.md`). The API is at `http://localhost:5173/api/v1` and is described in `docs/DESIGN.md` section 11.

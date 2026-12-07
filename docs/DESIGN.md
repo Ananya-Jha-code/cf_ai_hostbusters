@@ -527,30 +527,30 @@ An item is done once any check for its hostname exists at the item's generation 
 
 ### Reconcile
 
-`SweepAgent` is the source of truth for its rows. The inventory adapter is the source of truth for whether a hostname still exists. Reconcile runs on a schedule and before each sweep. In Milestone 2 it covers the first row of the table below (stuck checks) and refreshes the running sweep; the rest arrive with the milestones that need them.
+`SweepAgent` is the source of truth for its rows. The inventory adapter is the source of truth for whether a hostname still exists. Reconcile runs on a schedule and before each sweep. In Milestone 2 it covers the first row of the table below (stuck checks) and refreshes the running sweep; Milestone 4 adds the second and third rows (`reconcileReleases`, first the due approvals, then the stuck releases, so a row sent back to `approved` waits for the next reconcile). Reconcile keeps itself scheduled while an approved row is past due or a row is `releasing`; starting a release and a failed attempt also schedule it. The other rows arrive with the milestones that need them.
 
 Scheduling uses the agent's `schedule()`. In spike C (local `wrangler dev`, hard kill and restart), a callback fired on time after a restart, and one that came due while the server was down fired once on startup, 26 s late. This supports `schedule()` for reconcile and cadence, but it is a local result, not proof of production behaviour across deploys or evictions.
 
 Reconcile is a one-shot timer, not a fixed interval, so an idle visitor's Durable Object is not woken every few minutes. Requesting a check schedules a reconcile 6 minutes later if none is pending; a reconcile reschedules itself while work remains (a running sweep, or a requested check with no check row). The daily sweep is a cron schedule (`0 4 * * *`, UTC), created once per visitor by the first sweep.
 
-| Disagreement                                                                   | Action                                                                            |
-| ------------------------------------------------------------------------------ | --------------------------------------------------------------------------------- |
-| A check was requested more than 5 minutes ago and has no check row             | Request a new generation; the old run's late write is rejected                    |
-| State is `approved` and `release_after` passed with no release run             | Start `ReleaseWorkflow` (a duplicate start is "already running")                  |
-| State is `releasing` for more than 10 minutes                                  | `confirmGone`: if gone, compare-and-set to `released`; if not, back to `approved` |
-| Row is live but the inventory no longer lists the hostname (`cloudflare` mode) | Compare-and-set to `released` with reason `gone-upstream`                         |
-| Inventory lists a hostname with no row (`cloudflare` mode)                     | Create an `unknown` row                                                           |
-| `kept_until` has passed                                                        | Compare-and-set to `unknown`                                                      |
-| A workflow step writes with an old generation                                  | Rejected by the guard, logged, no change                                          |
+| Disagreement                                                                   | Action                                                                                                                                                                     |
+| ------------------------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A check was requested more than 5 minutes ago and has no check row             | Request a new generation; the old run's late write is rejected                                                                                                             |
+| State is `approved` and `release_after` passed with no release run             | Start `ReleaseWorkflow` (a duplicate start is "already running")                                                                                                           |
+| State is `releasing` for more than 10 minutes                                  | `confirmGone`: if gone, compare-and-set to `released` (reason `confirmed-gone`, citing the final check); if not, back to `approved` with one more failure (toward the cap) |
+| Row is live but the inventory no longer lists the hostname (`cloudflare` mode) | Compare-and-set to `released` with reason `gone-upstream`                                                                                                                  |
+| Inventory lists a hostname with no row (`cloudflare` mode)                     | Create an `unknown` row                                                                                                                                                    |
+| `kept_until` has passed                                                        | Compare-and-set to `unknown`                                                                                                                                               |
+| A workflow step writes with an old generation                                  | Rejected by the guard, logged, no change                                                                                                                                   |
 
 ### Cadence
 
-| Situation                      | Interval                                                   |
-| ------------------------------ | ---------------------------------------------------------- |
-| Normal                         | Full sweep every 24 hours                                  |
-| State is `approved` (in grace) | Re-check every 6 hours, and once more right before release |
-| State is `captive`             | Re-check every hour                                        |
-| After a DNS error              | 1 m, 5 m, 15 m, then the normal interval                   |
+| Situation                      | Interval                                                                                      |
+| ------------------------------ | --------------------------------------------------------------------------------------------- |
+| Normal                         | Full sweep every 24 hours                                                                     |
+| State is `approved` (in grace) | Re-check every 6 hours (deferred, see Next in section 19), and once more right before release |
+| State is `captive`             | Re-check every hour                                                                           |
+| After a DNS error              | 1 m, 5 m, 15 m, then the normal interval                                                      |
 
 Grace periods: 7 days for `abandoned` and `suspect`, 1 day for `captive`. Settings may change them within 1 to 30 days and 1 to 7 days respectively, in whole days. Demo mode shortens both to 60 seconds and shows a "Demo timing" label.
 
@@ -572,7 +572,7 @@ Grace periods: 7 days for `abandoned` and `suspect`, 1 day for `captive`. Settin
 | `explain_finding`  | Read: the fixed description for a finding code from section 13                                                                                                                                                                                                                                                                                                                                                                               |
 | `import_hostnames` | Creates `unknown` rows from a list the user typed: one string argument, split on commas, semicolons and white space, at most 50 names. Bare hostnames only: the schema is strict, so an extra argument such as `customer_status` is an error the model sees; the import runs as the `model` actor, so customer fields would be refused (`not-allowed`) anyway, new rows get customer status `unknown`, and an existing row is left unchanged |
 | `start_sweep`      | Starts a sweep as the `model` actor; returns "started", never a result. Counts against the same per-visitor sweep rate limit as `POST /sweeps`                                                                                                                                                                                                                                                                                               |
-| `propose_release`  | Changes nothing. Returns a card listing up to 10 releasable hostnames; each row's Approve button calls `PUT /hostnames/{id}/release-approval` with that row's ETag. While a sweep is halted it returns that instead of rows. The model never gets a tool that changes state                                                                                                                                                                  |
+| `propose_release`  | Deferred (Next, section 19). Changes nothing. Returns a card listing up to 10 releasable hostnames; each row's Approve button calls `PUT /hostnames/{id}/release-approval` with that row's ETag. While a sweep is halted it returns that instead of rows. The model never gets a tool that changes state                                                                                                                                     |
 
 - All tools take schema-validated arguments and act only on the current visitor's rows.
 - Tool input schemas are string-first. Spike B found that Llama 3.3 sends numeric arguments as strings, and `z.number()` rejected them twice before a call succeeded (`spikes/README.md`). Numbers use `z.coerce.number()` with explicit bounds. Every other argument is a string or a string enum. No bare `z.number()` and no boolean arguments, because `z.coerce.boolean()` turns `"false"` into `true`.
@@ -670,7 +670,7 @@ Each milestone leaves a working, submittable project.
 | 1   | `classify`, rules, the transition function and `isAlreadyExistsError`, fully unit tested                                                                                                                                                               |
 | 2   | DNS client, `CheckWorkflow`, sweeps, REST API, `manual` adapter. Sweeps work with no AI                                                                                                                                                                |
 | 3   | Chat agent with tools; UI with table, drawer, sweep summary and chat. The UI calls `GET /api/v1/session` before opening the agent WebSocket, and reloads the page on any 401 (the edge has cleared the bad cookie, so the reload starts a new visitor) |
-| 4   | Approval, grace, `ReleaseWorkflow`, reconcile, circuit breaker                                                                                                                                                                                         |
+| 4   | Approval, cancel and keep, grace, `ReleaseWorkflow`, reconcile of due and stuck releases, circuit breaker; the drawer's release controls and the release demo in e2e                                                                                   |
 | 5   | `cloudflare` adapter and routing probe on a real zone; spikes D to F                                                                                                                                                                                   |
 | 6   | Evaluation run, runbook, README with live link, deploy. Required before the public link is shared: per-IP rate limits (section 17)                                                                                                                     |
 
@@ -681,6 +681,11 @@ Milestone 2 also includes a hand-written DoH fixture for a CNAME chain that ends
 **Sample data (Milestone 3).** The UI's "Load sample data" saves the sample settings (asking first if different settings are saved), imports six real hostnames from `src/seed/sample.ts` and starts a sweep, through the REST API, in `manual` mode. Settings: target `www.microsoft.com-c-3.edgekey.net`, apex IPs `8.8.8.0/24`. Rows and expected results: `www.microsoft.com` active, healthy by `CNAME_TO_TARGET`; `github.com` active, drifted by `ADDRESS_ELSEWHERE`; `cloudflare.com` unknown, healthy with routing `cannot_tell` by `NO_CNAME_CLOUDFLARE_IPS`; `hostbusters-gone-7q2x9.com` churned, abandoned by `NXDOMAIN`; `hostbusters-watch-3k8p1.com` unknown, watching by `NXDOMAIN`; `dns.google` churned, captive by `APEX_IPS_MATCH`. The rows are labelled as illustrative wherever they appear (a note above the summary, an "example" tag in the table, the note in the drawer: "public sites used as examples, not real customers"; and under any chat answer that names a sample hostname, a fixed line saying so, from `src/ui/sample-caveat.ts`, which matches whole hostnames only, so `www.microsoft.com` does not name `microsoft.com`), recognised by their `sample-` customer reference, so a drifted or captive row does not read as a claim about the company behind the site. `suspect` needs seven days of not routing and is not faked; the UI says that `watching` turns `suspect` after 7 days. The names were picked for answers that do not depend on the resolver's location: `dns.google` is anycast 8.8.8.8 and 8.8.4.4 everywhere (`wikipedia.org` was rejected because its address does), and `github.com`'s address changes between lookups but stays outside Cloudflare's ranges and the apex range. `tests/integration/sample.test.ts` checks the expected classes against the rules with the live answers copied in. **Live run, 2026-12-05,** `npm run dev` on the developer's machine (DoH from there, not from Cloudflare's edge): all six rows got their expected class, routing and decisive finding; the sweep checked 6 of 6 in about one second with no DNS errors.
 
 Milestone 2 also validates `apex_ips` with `parseCidr` when settings are saved, and validates the Cloudflare ranges list when it is fetched or bundled. A bad entry makes `routesToUs` throw, which fails every check.
+
+**Next (deferred from Milestone 4).** Not built, and not claimed anywhere in the app:
+
+- `propose_release` and its card in the chat, `system.v3` with it, and the eval rerun on the new release scenarios plus the no-tool-prompt and invalid-input sets, recorded against `system.v2`. Until then the chat cannot propose a release; approval is only in the drawer.
+- The 6-hour re-check of `approved` rows during grace. The final check before release still runs, so a row that stopped being releasable is never released; without the re-check a long grace period just learns it later.
 
 Milestone 6 re-runs a few hostname normalization cases in the Workers runtime (punycode, IPv4 shorthand, an invalid `xn--` label, a soft hyphen). Unit tests exercise Node's `URL` parser, and normalization depends on workerd's behaving the same way.
 

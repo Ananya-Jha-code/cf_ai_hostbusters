@@ -473,9 +473,22 @@ export function listSweepItems(db: Db, sweepId: number): SweepItemRow[] {
     }));
 }
 
-/** Work that still needs the reconcile timer: a running sweep, or a requested check with no check row yet. */
-export function reconcileWorkRemains(db: Db): boolean {
+/**
+ * Work that still needs the reconcile timer: a running sweep, a requested
+ * check with no check row yet, an approved row past its grace period, or
+ * a row releasing (§14).
+ */
+export function reconcileWorkRemains(db: Db, now: number): boolean {
   if (runningSweepId(db) !== null) return true;
+  if (
+    db.exec(
+      `SELECT 1 FROM hostnames
+        WHERE (state = 'approved' AND release_after <= ?) OR state = 'releasing'
+        LIMIT 1`,
+      now
+    ).length > 0
+  )
+    return true;
   return (
     db.exec(
       `SELECT 1 FROM hostnames h

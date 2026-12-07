@@ -90,6 +90,8 @@ import {
   recordFinalCheck,
   recordRelease,
   recordReleaseFailure,
+  findDueApprovals,
+  findStuckReleasing,
   releaseDueNow,
   releaseUpstream
 } from "./agent/release";
@@ -99,6 +101,10 @@ import type { Inventory } from "./inventory/types";
 
 export { CheckWorkflow } from "./workflows/check";
 export { ReleaseWorkflow } from "./workflows/release";
+
+export type ReconcileReleaseResult =
+  | { id: number; action: "start"; status: string; instanceId?: string }
+  | { id: number; action: "confirm"; status: string };
 
 export type StartReleaseResult =
   | {
@@ -528,6 +534,8 @@ export class SweepAgent extends AIChatAgent<Env, AgentState> {
         { hostnameId, generation },
         { id: instanceId }
       );
+      // A run that stops leaves the row releasing; reconcile finds it.
+      await this.ensureReconcileScheduled();
       return { status: "started", generation, instanceId };
     } catch (e) {
       if (isAlreadyExistsError(e)) {
@@ -584,9 +592,11 @@ export class SweepAgent extends AIChatAgent<Env, AgentState> {
     return r;
   }
 
-  recordReleaseFailure(hostnameId: number, generation: number) {
+  async recordReleaseFailure(hostnameId: number, generation: number) {
     const r = recordReleaseFailure(this.db, hostnameId, generation, Date.now());
     this.syncState();
+    // §14: the next attempt comes from reconcile.
+    if (r.status === "retry") await this.ensureReconcileScheduled();
     return r;
   }
 
@@ -657,13 +667,55 @@ export class SweepAgent extends AIChatAgent<Env, AgentState> {
 
   /**
    * §14 reconcile, on a one-shot timer while work remains: stuck checks,
-   * then the running sweep. Reschedules itself until nothing is left.
+   * the running sweep, then releases. Reschedules itself until nothing is
+   * left.
    */
   async reconcile(): Promise<void> {
     await this.reconcileStuckChecks();
     const sweepId = runningSweepId(this.db);
     if (sweepId !== null) await this.pumpSweep(sweepId);
-    if (reconcileWorkRemains(this.db)) await this.ensureReconcileScheduled();
+    await this.reconcileReleases();
+    if (reconcileWorkRemains(this.db, Date.now()))
+      await this.ensureReconcileScheduled();
+  }
+
+  /**
+   * §14 reconcile for releases. First, approved rows past their grace
+   * period with no run (a lost timer, or a failed attempt): start one;
+   * a run already in flight is "already running". Then rows releasing for
+   * more than 10 minutes, whose run stopped: if the adapter confirms the
+   * hostname is gone, released (citing the final check); if not, back to
+   * approved with one more failure, which a later reconcile retries.
+   * In that order, so a row sent back here waits for the next reconcile.
+   */
+  async reconcileReleases(): Promise<ReconcileReleaseResult[]> {
+    const db = this.db;
+    const results: ReconcileReleaseResult[] = [];
+    for (const id of findDueApprovals(db, Date.now())) {
+      const r = await this.startRelease(id);
+      results.push({
+        id,
+        action: "start",
+        status: r.status,
+        ...("instanceId" in r ? { instanceId: r.instanceId } : {})
+      });
+    }
+    for (const s of findStuckReleasing(db, Date.now())) {
+      const gone = await confirmGoneUpstream(
+        db,
+        this.inventory(),
+        s.id,
+        s.generation
+      );
+      if (gone === null) continue;
+      const status = gone
+        ? recordRelease(db, s.id, s.generation, "confirmed_gone", Date.now())
+            .status
+        : recordReleaseFailure(db, s.id, s.generation, Date.now()).status;
+      results.push({ id: s.id, action: "confirm", status });
+    }
+    if (results.length > 0) this.syncState();
+    return results;
   }
 
   /** One future reconcile at a time. */
