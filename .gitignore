@@ -145,3 +145,7 @@ dist
 
 # Claude Code local settings
 .claude/settings.local.json
+
+# Playwright e2e output (screenshots, transcripts, traces)
+test-results/
+playwright-report/

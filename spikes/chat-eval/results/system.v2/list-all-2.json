@@ -1,0 +1,200 @@
+{
+  "prompt_version": "system.v2",
+  "model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+  "run_at": "2026-12-07T00:36:15.837Z",
+  "id": "list-all-2",
+  "scenario": "list-all",
+  "states": {
+    "www.microsoft.com": "healthy",
+    "github.com": "drifted",
+    "cloudflare.com": "healthy",
+    "hostbusters-gone-7q2x9.com": "abandoned",
+    "hostbusters-watch-3k8p1.com": "watching",
+    "dns.google": "captive"
+  },
+  "turns": [
+    {
+      "prompt": "List the hostnames.",
+      "expect": {
+        "no_tool": false,
+        "tool": "list_hostnames"
+      },
+      "ms": 4114,
+      "score": {
+        "tool_calls": 1,
+        "tools": [
+          "list_hostnames"
+        ],
+        "invalid_input_errors": 0,
+        "string_numbers_ok": 0,
+        "answer_chars": 309,
+        "call_printed_as_text": false,
+        "guard_replaced": false,
+        "expected_tool_ok": true
+      },
+      "answer": "Here are the hostnames:\n\n- www.microsoft.com, healthy, active customer\n- github.com, drifted, active customer\n- cloudflare.com, healthy, unknown customer\n- hostbusters-gone-7q2x9.com, abandoned, churned customer\n- hostbusters-watch-3k8p1.com, watching, unknown customer\n- dns.google, captive, churned customer",
+      "tool_calls": [
+        {
+          "toolCallId": "chatcmpl-tool-b22e15fc06e5dbbc",
+          "raw": "",
+          "name": "list_hostnames",
+          "input": {},
+          "outcome": "ok",
+          "output": {
+            "total": 6,
+            "shown": 6,
+            "items": [
+              {
+                "hostname": "www.microsoft.com",
+                "state": "healthy",
+                "customer_status": "active",
+                "days_not_routing": null,
+                "example": true
+              },
+              {
+                "hostname": "github.com",
+                "state": "drifted",
+                "customer_status": "active",
+                "days_not_routing": 0,
+                "example": true
+              },
+              {
+                "hostname": "cloudflare.com",
+                "state": "healthy",
+                "customer_status": "unknown",
+                "days_not_routing": null,
+                "example": true
+              },
+              {
+                "hostname": "hostbusters-gone-7q2x9.com",
+                "state": "abandoned",
+                "customer_status": "churned",
+                "days_not_routing": 0,
+                "example": true
+              },
+              {
+                "hostname": "hostbusters-watch-3k8p1.com",
+                "state": "watching",
+                "customer_status": "unknown",
+                "days_not_routing": 0,
+                "example": true
+              },
+              {
+                "hostname": "dns.google",
+                "state": "captive",
+                "customer_status": "churned",
+                "days_not_routing": null,
+                "example": true
+              }
+            ]
+          },
+          "sent": {},
+          "stringNumbers": []
+        }
+      ],
+      "chunk_types": [
+        "start",
+        "start-step",
+        "tool-input-start",
+        "tool-input-available",
+        "tool-output-available",
+        "finish-step",
+        "text-start",
+        "text-delta",
+        "text-end",
+        "finish"
+      ],
+      "errors": []
+    }
+  ],
+  "stored": [
+    {
+      "id": "eval-u14",
+      "role": "user",
+      "parts": [
+        {
+          "type": "text",
+          "text": "List the hostnames."
+        }
+      ],
+      "metadata": {
+        "created_at": 1796603771689
+      }
+    },
+    {
+      "id": "assistant_1796603771696_xi0jhv7mb",
+      "role": "assistant",
+      "parts": [
+        {
+          "type": "step-start"
+        },
+        {
+          "type": "tool-list_hostnames",
+          "toolCallId": "chatcmpl-tool-b22e15fc06e5dbbc",
+          "toolName": "list_hostnames",
+          "state": "output-available",
+          "input": {},
+          "output": {
+            "total": 6,
+            "shown": 6,
+            "items": [
+              {
+                "hostname": "www.microsoft.com",
+                "state": "healthy",
+                "customer_status": "active",
+                "days_not_routing": null,
+                "example": true
+              },
+              {
+                "hostname": "github.com",
+                "state": "drifted",
+                "customer_status": "active",
+                "days_not_routing": 0,
+                "example": true
+              },
+              {
+                "hostname": "cloudflare.com",
+                "state": "healthy",
+                "customer_status": "unknown",
+                "days_not_routing": null,
+                "example": true
+              },
+              {
+                "hostname": "hostbusters-gone-7q2x9.com",
+                "state": "abandoned",
+                "customer_status": "churned",
+                "days_not_routing": 0,
+                "example": true
+              },
+              {
+                "hostname": "hostbusters-watch-3k8p1.com",
+                "state": "watching",
+                "customer_status": "unknown",
+                "days_not_routing": 0,
+                "example": true
+              },
+              {
+                "hostname": "dns.google",
+                "state": "captive",
+                "customer_status": "churned",
+                "days_not_routing": null,
+                "example": true
+              }
+            ]
+          }
+        },
+        {
+          "type": "step-start"
+        },
+        {
+          "type": "text",
+          "text": "Here are the hostnames:\n\n- www.microsoft.com, healthy, active customer\n- github.com, drifted, active customer\n- cloudflare.com, healthy, unknown customer\n- hostbusters-gone-7q2x9.com, abandoned, churned customer\n- hostbusters-watch-3k8p1.com, watching, unknown customer\n- dns.google, captive, churned customer",
+          "state": "done"
+        }
+      ],
+      "metadata": {
+        "created_at": 1796603771697
+      }
+    }
+  ]
+}

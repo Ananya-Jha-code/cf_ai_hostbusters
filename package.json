@@ -1,8 +1,8 @@
 {
-  "name": "agent-starter",
+  "name": "cf-ai-hostbusters",
   "version": "1.0.0",
   "private": true,
-  "description": "Starter template for building AI chat agents on Cloudflare",
+  "description": "Finds a SaaS provider's custom hostnames that customers have abandoned, shows the evidence, and releases them after a person approves. Runs on Cloudflare.",
   "keywords": [
     "agents",
     "ai",
@@ -20,14 +20,14 @@
     "check": "oxfmt --check . && oxlint src/ && tsc",
     "test": "npm run test:unit && npm run test:workers",
     "test:unit": "vitest run",
-    "test:workers": "vitest run -c vitest.workers.config.ts"
+    "test:workers": "vitest run -c vitest.workers.config.ts",
+    "test:e2e": "playwright test"
   },
   "dependencies": {
     "@ai-sdk/react": "^4.0.192",
     "@cloudflare/ai-chat": "^0.12.3",
     "@cloudflare/kumo": "^2.6.0",
     "@phosphor-icons/react": "^2.1.10",
-    "@streamdown/code": "^1.1.1",
     "agents": "^0.34.1",
     "ai": "^7.0.187",
     "react": "^19.2.7",
@@ -39,6 +39,7 @@
     "@babel/plugin-proposal-decorators": "^8.0.2",
     "@cloudflare/vite-plugin": "^1.70.2",
     "@cloudflare/vitest-plugin": "1.9.2",
+    "@playwright/test": "^1.65.2",
     "@rolldown/plugin-babel": "^0.2.3",
     "@tailwindcss/vite": "^4.3.1",
     "@types/node": "^26.0.1",

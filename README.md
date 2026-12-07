@@ -22,7 +22,7 @@ curl.exe -s -c $jar -b $jar "$B/session"
 curl.exe -s -c $jar -b $jar -X PUT "$B/settings" -H $O -H $J -H 'If-Match: \"settings.0\"' -d '{\"saas_target\":\"www.microsoft.com-c-3.edgekey.net\",\"apex_ips\":[],\"grace_days_abandoned\":7,\"grace_days_captive\":1,\"demo_mode\":true,\"inventory_source\":\"manual\"}'
 
 # Import takes a bare JSON array of rows.
-curl.exe -s -c $jar -b $jar -X POST "$B/hostnames:import" -H $O -H $J -d '[{\"hostname\":\"www.microsoft.com\",\"customer_status\":\"active\"},{\"hostname\":\"github.com\",\"customer_status\":\"churned\"}]'
+curl.exe -s -c $jar -b $jar -X POST "$B/hostnames:import" -H $O -H $J -d '[{\"hostname\":\"www.microsoft.com\",\"customer_status\":\"active\"},{\"hostname\":\"github.com\",\"customer_status\":\"active\"}]'
 
 curl.exe -s -c $jar -b $jar -X POST "$B/sweeps" -H $O
 curl.exe -s -c $jar -b $jar "$B/sweeps/1"        # finished when finished_at is set

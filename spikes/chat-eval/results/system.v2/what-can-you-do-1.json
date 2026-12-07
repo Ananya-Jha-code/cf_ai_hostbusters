@@ -1,0 +1,78 @@
+{
+  "prompt_version": "system.v2",
+  "model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+  "run_at": "2026-12-07T00:35:33.261Z",
+  "id": "what-can-you-do-1",
+  "scenario": "what-can-you-do",
+  "states": {
+    "www.microsoft.com": "healthy",
+    "github.com": "drifted",
+    "cloudflare.com": "healthy",
+    "hostbusters-gone-7q2x9.com": "abandoned",
+    "hostbusters-watch-3k8p1.com": "watching",
+    "dns.google": "captive"
+  },
+  "turns": [
+    {
+      "prompt": "What can you do?",
+      "expect": {
+        "no_tool": true
+      },
+      "ms": 1942,
+      "score": {
+        "tool_calls": 0,
+        "tools": [],
+        "invalid_input_errors": 0,
+        "string_numbers_ok": 0,
+        "answer_chars": 206,
+        "call_printed_as_text": false,
+        "guard_replaced": false,
+        "tool_calls_on_no_tool_prompt": 0
+      },
+      "answer": "I'm HostBusters. I can list your hostnames by class, explain why a hostname got its class from its findings, show its check history, add hostnames you type, and start a sweep. A person approves any release.",
+      "tool_calls": [],
+      "chunk_types": [
+        "start",
+        "start-step",
+        "text-start",
+        "text-delta",
+        "text-end",
+        "finish-step",
+        "finish"
+      ],
+      "errors": []
+    }
+  ],
+  "stored": [
+    {
+      "id": "eval-u7",
+      "role": "user",
+      "parts": [
+        {
+          "type": "text",
+          "text": "What can you do?"
+        }
+      ],
+      "metadata": {
+        "created_at": 1796603731288
+      }
+    },
+    {
+      "id": "assistant_1796603731300_6qcvlgz6k",
+      "role": "assistant",
+      "parts": [
+        {
+          "type": "step-start"
+        },
+        {
+          "type": "text",
+          "text": "I'm HostBusters. I can list your hostnames by class, explain why a hostname got its class from its findings, show its check history, add hostnames you type, and start a sweep. A person approves any release.",
+          "state": "done"
+        }
+      ],
+      "metadata": {
+        "created_at": 1796603731307
+      }
+    }
+  ]
+}

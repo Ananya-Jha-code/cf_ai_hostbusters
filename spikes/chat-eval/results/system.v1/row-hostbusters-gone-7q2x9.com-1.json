@@ -1,0 +1,186 @@
+{
+  "prompt_version": "system.v1",
+  "model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+  "id": "row-hostbusters-gone-7q2x9.com-1",
+  "scenario": "row-hostbusters-gone-7q2x9.com",
+  "states": {
+    "www.microsoft.com": "healthy",
+    "github.com": "drifted",
+    "cloudflare.com": "healthy",
+    "hostbusters-gone-7q2x9.com": "abandoned",
+    "hostbusters-watch-3k8p1.com": "watching",
+    "dns.google": "captive"
+  },
+  "turns": [
+    {
+      "prompt": "What class is hostbusters-gone-7q2x9.com, and why?",
+      "expect": {
+        "no_tool": false,
+        "decisive": "NXDOMAIN",
+        "example": true
+      },
+      "ms": 4335,
+      "score": {
+        "tool_calls": 1,
+        "tools": ["get_hostname"],
+        "invalid_input_errors": 0,
+        "string_numbers_ok": 0,
+        "answer_chars": 199,
+        "call_printed_as_text": false,
+        "says_example": true,
+        "cites_decisive": true,
+        "looked_up_row": true
+      },
+      "answer": "The class of hostbusters-gone-7q2x9.com, a public site used as an example and not a real customer, is \"abandoned\" because the decisive finding is NXDOMAIN, meaning the hostname does not exist in DNS.",
+      "tool_calls": [
+        {
+          "toolCallId": "chatcmpl-tool-8d412338d590ee3a",
+          "raw": "{\"hostname\": \"hostbusters-gone-7q2x9.com\"}",
+          "name": "get_hostname",
+          "input": {
+            "hostname": "hostbusters-gone-7q2x9.com"
+          },
+          "outcome": "ok",
+          "output": {
+            "hostname": "hostbusters-gone-7q2x9.com",
+            "example": true,
+            "state": "abandoned",
+            "customer_status": "churned",
+            "routes_to_us": "no",
+            "days_not_routing": 0,
+            "last_checked_at": "2026-12-07T00:05:19.535Z",
+            "latest_check": {
+              "checked_at": "2026-12-07T00:05:19.481Z",
+              "outcome": "evidence",
+              "class": "abandoned",
+              "routes_to_us": "no",
+              "rule": "nxdomain",
+              "decisive_finding": {
+                "code": "NXDOMAIN",
+                "meaning": "The hostname does not exist in DNS."
+              },
+              "supporting_findings": [
+                {
+                  "code": "NOT_ROUTING_FOR_DAYS",
+                  "observed": {
+                    "untrusted_dns_text": "0"
+                  }
+                },
+                {
+                  "code": "CUSTOMER_CHURNED",
+                  "observed": {
+                    "untrusted_dns_text": "churned"
+                  }
+                }
+              ],
+              "dns": {
+                "kind": "nxdomain",
+                "nameservers": []
+              }
+            }
+          },
+          "sent": {
+            "hostname": "hostbusters-gone-7q2x9.com"
+          },
+          "stringNumbers": []
+        }
+      ],
+      "chunk_types": [
+        "start",
+        "start-step",
+        "tool-input-start",
+        "tool-input-delta",
+        "tool-input-available",
+        "tool-output-available",
+        "finish-step",
+        "text-start",
+        "text-delta",
+        "text-end",
+        "finish"
+      ],
+      "errors": []
+    }
+  ],
+  "stored": [
+    {
+      "id": "eval-u20",
+      "role": "user",
+      "parts": [
+        {
+          "type": "text",
+          "text": "What class is hostbusters-gone-7q2x9.com, and why?"
+        }
+      ],
+      "metadata": {
+        "created_at": 1796601920347
+      }
+    },
+    {
+      "id": "assistant_1796601920353_gtdbt2k97",
+      "role": "assistant",
+      "parts": [
+        {
+          "type": "step-start"
+        },
+        {
+          "type": "tool-get_hostname",
+          "toolCallId": "chatcmpl-tool-8d412338d590ee3a",
+          "toolName": "get_hostname",
+          "state": "output-available",
+          "input": {
+            "hostname": "hostbusters-gone-7q2x9.com"
+          },
+          "output": {
+            "hostname": "hostbusters-gone-7q2x9.com",
+            "example": true,
+            "state": "abandoned",
+            "customer_status": "churned",
+            "routes_to_us": "no",
+            "days_not_routing": 0,
+            "last_checked_at": "2026-12-07T00:05:19.535Z",
+            "latest_check": {
+              "checked_at": "2026-12-07T00:05:19.481Z",
+              "outcome": "evidence",
+              "class": "abandoned",
+              "routes_to_us": "no",
+              "rule": "nxdomain",
+              "decisive_finding": {
+                "code": "NXDOMAIN",
+                "meaning": "The hostname does not exist in DNS."
+              },
+              "supporting_findings": [
+                {
+                  "code": "NOT_ROUTING_FOR_DAYS",
+                  "observed": {
+                    "untrusted_dns_text": "0"
+                  }
+                },
+                {
+                  "code": "CUSTOMER_CHURNED",
+                  "observed": {
+                    "untrusted_dns_text": "churned"
+                  }
+                }
+              ],
+              "dns": {
+                "kind": "nxdomain",
+                "nameservers": []
+              }
+            }
+          }
+        },
+        {
+          "type": "step-start"
+        },
+        {
+          "type": "text",
+          "text": "The class of hostbusters-gone-7q2x9.com, a public site used as an example and not a real customer, is \"abandoned\" because the decisive finding is NXDOMAIN, meaning the hostname does not exist in DNS.",
+          "state": "done"
+        }
+      ],
+      "metadata": {
+        "created_at": 1796601920355
+      }
+    }
+  ]
+}

@@ -148,6 +148,15 @@ const MIGRATIONS: readonly (readonly string[])[] = [
       at INTEGER NOT NULL
     )`,
     `CREATE INDEX rate_events_kind_at ON rate_events (kind, at)`
+  ],
+  // 5: chat turns (§17): one row per turn sent to the model, for the
+  // hourly and daily limits. Its own table, so rate_events' CHECK stays.
+  [
+    `CREATE TABLE chat_turns (
+      id INTEGER PRIMARY KEY,
+      at INTEGER NOT NULL
+    )`,
+    `CREATE INDEX chat_turns_at ON chat_turns (at)`
   ]
 ];
 

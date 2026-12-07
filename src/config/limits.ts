@@ -64,6 +64,41 @@ export const GRACE_DAYS_CAPTIVE = { min: 1, max: 7, default: 1 } as const;
 /** Demo mode shortens both grace periods to this (§14). */
 export const DEMO_GRACE_MS = 60 * SECOND;
 
+// §15: the chat model (Workers AI, function calling, 24,000-token context).
+export const CHAT_MODEL_ID = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+/** One user message, in characters (about 500 tokens). */
+export const CHAT_MESSAGE_MAX_CHARS = 2000;
+/** Message and request ids from the browser. */
+export const CHAT_MESSAGE_ID_MAX_CHARS = 128;
+/**
+ * Budget for one turn, at roughly 4 characters a token: system prompt and
+ * tool definitions about 3,000 tokens, history at most 12,000 characters
+ * (3,000 tokens), up to 4 tool results of at most 6,000 characters each
+ * (6,000 tokens), and the answer. About 13,000 of the 24,000.
+ */
+export const CHAT_HISTORY_MAX_MESSAGES = 20;
+export const CHAT_HISTORY_MAX_CHARS = 12_000;
+/** Model calls in one turn: each tool round trip is one, so 4 tool calls and an answer. */
+export const CHAT_MAX_STEPS = 5;
+export const CHAT_MAX_OUTPUT_TOKENS = 1024;
+/** One tool result, as JSON characters. */
+export const TOOL_RESULT_MAX_CHARS = 6000;
+/** DNS values of one kind (addresses, nameservers, …) in one tool result. */
+export const TOOL_RESULT_MAX_LIST = 8;
+/** Rows list_hostnames returns at most; the size cap may cut it further. */
+export const LIST_HOSTNAMES_MAX = 50;
+/** Checks get_history returns at most. */
+export const GET_HISTORY_MAX = 10;
+/** Hostnames in one import_hostnames call (a list typed into chat). */
+export const CHAT_IMPORT_MAX = 50;
+/** The import_hostnames argument, in characters (the answer is capped at 1,024 tokens anyway). */
+export const CHAT_IMPORT_MAX_CHARS = 4000;
+/** §17: chat turns per visitor, every window applies. */
+export const CHAT_TURN_LIMITS = [
+  { max: 20, windowMs: 1 * HOUR },
+  { max: 100, windowMs: 24 * HOUR }
+] as const;
+
 // §17: rate limits per visitor, so the Worker is not a DNS scanner.
 export const RATE_LIMIT_CHECK_REQUESTS = {
   max: 30,

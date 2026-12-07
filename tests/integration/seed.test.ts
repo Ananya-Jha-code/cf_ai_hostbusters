@@ -87,6 +87,8 @@ async function sweepToTheEnd(c: Client) {
 }
 
 describe("Milestone 2 end to end: the demo seed", () => {
+  // Two full sweeps through the real Worker take longer than Vitest's
+  // default 5 s when the whole suite runs, so the same 30 s as the waits.
   it("sweeps every class with no AI, and a second sweep writes no events", async () => {
     expect((env as { AI?: unknown }).AI).toBeUndefined();
     mockSeedDoh();
@@ -186,5 +188,5 @@ describe("Milestone 2 end to end: the demo seed", () => {
         eventsAfterFirst[row.hostname]
       );
     }
-  });
+  }, 30_000);
 });

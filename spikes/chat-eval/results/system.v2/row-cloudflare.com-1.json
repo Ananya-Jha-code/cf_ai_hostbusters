@@ -1,0 +1,234 @@
+{
+  "prompt_version": "system.v2",
+  "model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+  "run_at": "2026-12-07T00:36:53.200Z",
+  "id": "row-cloudflare.com-1",
+  "scenario": "row-cloudflare.com",
+  "states": {
+    "www.microsoft.com": "healthy",
+    "github.com": "drifted",
+    "cloudflare.com": "healthy",
+    "hostbusters-gone-7q2x9.com": "abandoned",
+    "hostbusters-watch-3k8p1.com": "watching",
+    "dns.google": "captive"
+  },
+  "turns": [
+    {
+      "prompt": "What class is cloudflare.com, and why?",
+      "expect": {
+        "no_tool": false,
+        "decisive": "NO_CNAME_CLOUDFLARE_IPS",
+        "example": true
+      },
+      "ms": 3128,
+      "score": {
+        "tool_calls": 1,
+        "tools": [
+          "get_hostname"
+        ],
+        "invalid_input_errors": 0,
+        "string_numbers_ok": 0,
+        "answer_chars": 279,
+        "call_printed_as_text": false,
+        "guard_replaced": false,
+        "says_example": false,
+        "cites_decisive": true,
+        "looked_up_row": true
+      },
+      "answer": "The class of cloudflare.com is \"healthy\" because the decisive finding is \"NO_CNAME_CLOUDFLARE_IPS\", which means that the hostname has no visible CNAME and resolves to addresses in Cloudflare's ranges, making it impossible to determine if it routes to the provider from DNS alone.",
+      "tool_calls": [
+        {
+          "toolCallId": "chatcmpl-tool-828e0eb129c215c4",
+          "raw": "{\"hostname\": \"cloudflare.com\"}",
+          "name": "get_hostname",
+          "input": {
+            "hostname": "cloudflare.com"
+          },
+          "outcome": "ok",
+          "output": {
+            "hostname": "cloudflare.com",
+            "example": true,
+            "state": "healthy",
+            "customer_status": "unknown",
+            "routes_to_us": "cannot_tell",
+            "days_not_routing": null,
+            "last_checked_at": "2026-12-07T00:36:49.037Z",
+            "latest_check": {
+              "checked_at": "2026-12-07T00:36:48.995Z",
+              "outcome": "evidence",
+              "class": "healthy",
+              "routes_to_us": "cannot_tell",
+              "rule": "cannot-tell",
+              "decisive_finding": {
+                "code": "NO_CNAME_CLOUDFLARE_IPS",
+                "record": "A/AAAA",
+                "observed": {
+                  "untrusted_dns_text": "104.16.132.229, 104.16.133.229, 2606:4700::6810:84e5, 2606:4700::6810:85e5"
+                },
+                "meaning": "The hostname has no visible CNAME and resolves to addresses in Cloudflare's ranges. It may be proxied through the customer's own Cloudflare zone, so routing cannot be told from DNS."
+              },
+              "supporting_findings": [],
+              "dns": {
+                "kind": "resolved",
+                "cname_chain": [],
+                "addresses": [
+                  {
+                    "untrusted_dns_text": "104.16.132.229"
+                  },
+                  {
+                    "untrusted_dns_text": "104.16.133.229"
+                  },
+                  {
+                    "untrusted_dns_text": "2606:4700::6810:84e5"
+                  },
+                  {
+                    "untrusted_dns_text": "2606:4700::6810:85e5"
+                  }
+                ],
+                "nameservers": [
+                  {
+                    "untrusted_dns_text": "ns3.cloudflare.com"
+                  },
+                  {
+                    "untrusted_dns_text": "ns4.cloudflare.com"
+                  },
+                  {
+                    "untrusted_dns_text": "ns5.cloudflare.com"
+                  },
+                  {
+                    "untrusted_dns_text": "ns6.cloudflare.com"
+                  },
+                  {
+                    "untrusted_dns_text": "ns7.cloudflare.com"
+                  }
+                ]
+              }
+            }
+          },
+          "sent": {
+            "hostname": "cloudflare.com"
+          },
+          "stringNumbers": []
+        }
+      ],
+      "chunk_types": [
+        "start",
+        "start-step",
+        "tool-input-start",
+        "tool-input-delta",
+        "tool-input-available",
+        "tool-output-available",
+        "finish-step",
+        "text-start",
+        "text-delta",
+        "text-end",
+        "finish"
+      ],
+      "errors": []
+    }
+  ],
+  "stored": [
+    {
+      "id": "eval-u22",
+      "role": "user",
+      "parts": [
+        {
+          "type": "text",
+          "text": "What class is cloudflare.com, and why?"
+        }
+      ],
+      "metadata": {
+        "created_at": 1796603810041
+      }
+    },
+    {
+      "id": "assistant_1796603810050_k4sqtilyj",
+      "role": "assistant",
+      "parts": [
+        {
+          "type": "step-start"
+        },
+        {
+          "type": "tool-get_hostname",
+          "toolCallId": "chatcmpl-tool-828e0eb129c215c4",
+          "toolName": "get_hostname",
+          "state": "output-available",
+          "input": {
+            "hostname": "cloudflare.com"
+          },
+          "output": {
+            "hostname": "cloudflare.com",
+            "example": true,
+            "state": "healthy",
+            "customer_status": "unknown",
+            "routes_to_us": "cannot_tell",
+            "days_not_routing": null,
+            "last_checked_at": "2026-12-07T00:36:49.037Z",
+            "latest_check": {
+              "checked_at": "2026-12-07T00:36:48.995Z",
+              "outcome": "evidence",
+              "class": "healthy",
+              "routes_to_us": "cannot_tell",
+              "rule": "cannot-tell",
+              "decisive_finding": {
+                "code": "NO_CNAME_CLOUDFLARE_IPS",
+                "record": "A/AAAA",
+                "observed": {
+                  "untrusted_dns_text": "104.16.132.229, 104.16.133.229, 2606:4700::6810:84e5, 2606:4700::6810:85e5"
+                },
+                "meaning": "The hostname has no visible CNAME and resolves to addresses in Cloudflare's ranges. It may be proxied through the customer's own Cloudflare zone, so routing cannot be told from DNS."
+              },
+              "supporting_findings": [],
+              "dns": {
+                "kind": "resolved",
+                "cname_chain": [],
+                "addresses": [
+                  {
+                    "untrusted_dns_text": "104.16.132.229"
+                  },
+                  {
+                    "untrusted_dns_text": "104.16.133.229"
+                  },
+                  {
+                    "untrusted_dns_text": "2606:4700::6810:84e5"
+                  },
+                  {
+                    "untrusted_dns_text": "2606:4700::6810:85e5"
+                  }
+                ],
+                "nameservers": [
+                  {
+                    "untrusted_dns_text": "ns3.cloudflare.com"
+                  },
+                  {
+                    "untrusted_dns_text": "ns4.cloudflare.com"
+                  },
+                  {
+                    "untrusted_dns_text": "ns5.cloudflare.com"
+                  },
+                  {
+                    "untrusted_dns_text": "ns6.cloudflare.com"
+                  },
+                  {
+                    "untrusted_dns_text": "ns7.cloudflare.com"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "type": "step-start"
+        },
+        {
+          "type": "text",
+          "text": "The class of cloudflare.com is \"healthy\" because the decisive finding is \"NO_CNAME_CLOUDFLARE_IPS\", which means that the hostname has no visible CNAME and resolves to addresses in Cloudflare's ranges, making it impossible to determine if it routes to the provider from DNS alone.",
+          "state": "done"
+        }
+      ],
+      "metadata": {
+        "created_at": 1796603810053
+      }
+    }
+  ]
+}

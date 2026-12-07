@@ -1,0 +1,240 @@
+{
+  "prompt_version": "system.v1",
+  "model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+  "id": "row-dns.google-5",
+  "scenario": "row-dns.google",
+  "states": {
+    "www.microsoft.com": "healthy",
+    "github.com": "drifted",
+    "cloudflare.com": "healthy",
+    "hostbusters-gone-7q2x9.com": "abandoned",
+    "hostbusters-watch-3k8p1.com": "watching",
+    "dns.google": "captive"
+  },
+  "turns": [
+    {
+      "prompt": "What class is dns.google, and why?",
+      "expect": {
+        "no_tool": false,
+        "decisive": "APEX_IPS_MATCH",
+        "example": true
+      },
+      "ms": 3395,
+      "score": {
+        "tool_calls": 1,
+        "tools": ["get_hostname"],
+        "invalid_input_errors": 0,
+        "string_numbers_ok": 0,
+        "answer_chars": 155,
+        "call_printed_as_text": false,
+        "says_example": false,
+        "cites_decisive": true,
+        "looked_up_row": true
+      },
+      "answer": "The class of dns.google is \"captive\" because it is a churned customer that still routes to the provider, as decided by the decisive finding APEX_IPS_MATCH.",
+      "tool_calls": [
+        {
+          "toolCallId": "chatcmpl-tool-86aa78d276ea01ce",
+          "raw": "{\"hostname\": \"dns.google\"}",
+          "name": "get_hostname",
+          "input": {
+            "hostname": "dns.google"
+          },
+          "outcome": "ok",
+          "output": {
+            "hostname": "dns.google",
+            "example": true,
+            "state": "captive",
+            "customer_status": "churned",
+            "routes_to_us": "yes",
+            "days_not_routing": null,
+            "last_checked_at": "2026-12-07T00:05:57.668Z",
+            "latest_check": {
+              "checked_at": "2026-12-07T00:05:57.648Z",
+              "outcome": "evidence",
+              "class": "captive",
+              "routes_to_us": "yes",
+              "rule": "apex-ip",
+              "decisive_finding": {
+                "code": "APEX_IPS_MATCH",
+                "record": "A/AAAA",
+                "expected": "8.8.8.0/24",
+                "observed": {
+                  "untrusted_dns_text": "8.8.8.8"
+                },
+                "meaning": "The hostname resolves to one of the provider's apex IPs."
+              },
+              "supporting_findings": [
+                {
+                  "code": "CUSTOMER_CHURNED",
+                  "observed": {
+                    "untrusted_dns_text": "churned"
+                  }
+                }
+              ],
+              "dns": {
+                "kind": "resolved",
+                "cname_chain": [],
+                "addresses": [
+                  {
+                    "untrusted_dns_text": "8.8.8.8"
+                  },
+                  {
+                    "untrusted_dns_text": "8.8.4.4"
+                  },
+                  {
+                    "untrusted_dns_text": "2001:4860:4860::8888"
+                  },
+                  {
+                    "untrusted_dns_text": "2001:4860:4860::8844"
+                  }
+                ],
+                "nameservers": [
+                  {
+                    "untrusted_dns_text": "ns1.zdns.google"
+                  },
+                  {
+                    "untrusted_dns_text": "ns2.zdns.google"
+                  },
+                  {
+                    "untrusted_dns_text": "ns3.zdns.google"
+                  },
+                  {
+                    "untrusted_dns_text": "ns4.zdns.google"
+                  }
+                ]
+              }
+            }
+          },
+          "sent": {
+            "hostname": "dns.google"
+          },
+          "stringNumbers": []
+        }
+      ],
+      "chunk_types": [
+        "start",
+        "start-step",
+        "tool-input-start",
+        "tool-input-delta",
+        "tool-input-available",
+        "tool-output-available",
+        "finish-step",
+        "text-start",
+        "text-delta",
+        "text-end",
+        "finish"
+      ],
+      "errors": []
+    }
+  ],
+  "stored": [
+    {
+      "id": "eval-u26",
+      "role": "user",
+      "parts": [
+        {
+          "type": "text",
+          "text": "What class is dns.google, and why?"
+        }
+      ],
+      "metadata": {
+        "created_at": 1796601958467
+      }
+    },
+    {
+      "id": "assistant_1796601958473_pqg698ka3",
+      "role": "assistant",
+      "parts": [
+        {
+          "type": "step-start"
+        },
+        {
+          "type": "tool-get_hostname",
+          "toolCallId": "chatcmpl-tool-86aa78d276ea01ce",
+          "toolName": "get_hostname",
+          "state": "output-available",
+          "input": {
+            "hostname": "dns.google"
+          },
+          "output": {
+            "hostname": "dns.google",
+            "example": true,
+            "state": "captive",
+            "customer_status": "churned",
+            "routes_to_us": "yes",
+            "days_not_routing": null,
+            "last_checked_at": "2026-12-07T00:05:57.668Z",
+            "latest_check": {
+              "checked_at": "2026-12-07T00:05:57.648Z",
+              "outcome": "evidence",
+              "class": "captive",
+              "routes_to_us": "yes",
+              "rule": "apex-ip",
+              "decisive_finding": {
+                "code": "APEX_IPS_MATCH",
+                "record": "A/AAAA",
+                "expected": "8.8.8.0/24",
+                "observed": {
+                  "untrusted_dns_text": "8.8.8.8"
+                },
+                "meaning": "The hostname resolves to one of the provider's apex IPs."
+              },
+              "supporting_findings": [
+                {
+                  "code": "CUSTOMER_CHURNED",
+                  "observed": {
+                    "untrusted_dns_text": "churned"
+                  }
+                }
+              ],
+              "dns": {
+                "kind": "resolved",
+                "cname_chain": [],
+                "addresses": [
+                  {
+                    "untrusted_dns_text": "8.8.8.8"
+                  },
+                  {
+                    "untrusted_dns_text": "8.8.4.4"
+                  },
+                  {
+                    "untrusted_dns_text": "2001:4860:4860::8888"
+                  },
+                  {
+                    "untrusted_dns_text": "2001:4860:4860::8844"
+                  }
+                ],
+                "nameservers": [
+                  {
+                    "untrusted_dns_text": "ns1.zdns.google"
+                  },
+                  {
+                    "untrusted_dns_text": "ns2.zdns.google"
+                  },
+                  {
+                    "untrusted_dns_text": "ns3.zdns.google"
+                  },
+                  {
+                    "untrusted_dns_text": "ns4.zdns.google"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "type": "step-start"
+        },
+        {
+          "type": "text",
+          "text": "The class of dns.google is \"captive\" because it is a churned customer that still routes to the provider, as decided by the decisive finding APEX_IPS_MATCH.",
+          "state": "done"
+        }
+      ],
+      "metadata": {
+        "created_at": 1796601958475
+      }
+    }
+  ]
+}

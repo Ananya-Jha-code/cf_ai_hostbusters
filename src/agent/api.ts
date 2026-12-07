@@ -416,6 +416,26 @@ export function consumeRateLimit(
   kind: RateKind,
   now: number
 ): ApiReply | null {
+  const r = consumeRate(db, kind, now);
+  if (r.allowed) return null;
+  return fail(
+    429,
+    "rate-limited",
+    `too many requests; retry in ${r.retryAfterSeconds} s`,
+    {},
+    { "retry-after": String(r.retryAfterSeconds) }
+  );
+}
+
+/**
+ * The decision behind consumeRateLimit, shared with the chat tools so a
+ * sweep the model starts counts against the same limit (§15, §17).
+ */
+export function consumeRate(
+  db: Db,
+  kind: RateKind,
+  now: number
+): { allowed: true } | { allowed: false; retryAfterSeconds: number } {
   return db.transaction(() => {
     const limit = LIMITS[kind];
     db.exec(
@@ -428,17 +448,13 @@ export function consumeRateLimit(
       .map((r) => r.at);
     const decision = rateLimit(times, limit, now);
     if (!decision.allowed) {
-      const seconds = Math.max(1, Math.ceil(decision.retryAfterMs / 1000));
-      return fail(
-        429,
-        "rate-limited",
-        `too many requests; retry in ${seconds} s`,
-        {},
-        { "retry-after": String(seconds) }
-      );
+      return {
+        allowed: false,
+        retryAfterSeconds: Math.max(1, Math.ceil(decision.retryAfterMs / 1000))
+      };
     }
     db.exec("INSERT INTO rate_events (kind, at) VALUES (?, ?)", kind, now);
-    return null;
+    return { allowed: true };
   });
 }
 

@@ -1,3 +1,4 @@
 env.d.ts
 prompts/
 tests/fixtures/
+spikes/chat-eval/results/

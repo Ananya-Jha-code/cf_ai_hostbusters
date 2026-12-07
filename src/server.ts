@@ -1,15 +1,13 @@
 import { createAI } from "agents/models/ai-sdk";
-import { routeAgentRequest, type Connection, type Schedule } from "agents";
-import { getSchedulePrompt, scheduleSchema } from "agents/schedule";
+import { routeAgentRequest, type Connection, type WSMessage } from "agents";
+import { admitChatFrame, WIRE } from "./ai/gate";
 import { AIChatAgent, type OnChatMessageOptions } from "@cloudflare/ai-chat";
 import {
   convertToModelMessages,
   isStepCount,
-  pruneMessages,
   streamText,
-  tool
+  type LanguageModel
 } from "ai";
-import { z } from "zod";
 import {
   findStuckChecks,
   getCheckInputs,
@@ -18,7 +16,17 @@ import {
   type RecordOutcome
 } from "./agent/checks";
 import { storageDb } from "./agent/db";
-import { getHostname, getSettings, bumpGeneration } from "./agent/repo";
+import {
+  bumpGeneration,
+  countByState,
+  getHostname,
+  getSettings
+} from "./agent/repo";
+import {
+  buildAgentState,
+  INITIAL_AGENT_STATE,
+  type AgentState
+} from "./agent/state";
 import { migrate } from "./agent/schema";
 import {
   checksApi,
@@ -41,6 +49,7 @@ import { handleEdge } from "./http/edge";
 import {
   createSweep,
   getSweep,
+  latestSweepId,
   markItemRequested,
   markItemSkipped,
   reconcileWorkRemains,
@@ -48,7 +57,20 @@ import {
   runningSweepId,
   type SweepView
 } from "./agent/sweeps";
-import { DAILY_SWEEP_CRON, RECONCILE_DELAY_MS } from "./config/limits";
+import { consumeChatTurn } from "./agent/chat-turns";
+import { pruneHistory } from "./ai/history";
+import { SYSTEM_PROMPT_V2 } from "./ai/prompts/system.v2";
+import { guardRepeats } from "./ai/repeat-guard";
+import { buildChatTools } from "./ai/tools";
+import { killSwitchOn } from "./ai/kill-switch";
+import { fixedReply, KILL_SWITCH_REPLY, turnLimitReply } from "./ai/replies";
+import {
+  CHAT_MAX_OUTPUT_TOKENS,
+  CHAT_MAX_STEPS,
+  CHAT_MODEL_ID,
+  DAILY_SWEEP_CRON,
+  RECONCILE_DELAY_MS
+} from "./config/limits";
 import { checkInstanceId, dnsErrorRetryDelayMs } from "./core/check-plan";
 import { isAlreadyExistsError } from "./core/errors";
 import type { CheckParams } from "./workflows/check";
@@ -68,8 +90,18 @@ export type RequestCheckResult =
     }
   | { status: "not-found" | "not-checkable" | "no-settings" };
 
-export class SweepAgent extends AIChatAgent<Env> {
+/** REST routes that can change what the table shows (§11 state sync). */
+const WRITE_ROUTES: ReadonlySet<ApiCall["route"]> = new Set([
+  "settings.put",
+  "hostnames.import",
+  "hostnames.patch",
+  "hostnames.check",
+  "sweeps.start"
+]);
+
+export class SweepAgent extends AIChatAgent<Env, AgentState> {
   maxPersistedMessages = 100;
+  initialState: AgentState = INITIAL_AGENT_STATE;
   chatRecovery = true as const;
 
   constructor(ctx: DurableObjectState, env: Env) {
@@ -78,6 +110,63 @@ export class SweepAgent extends AIChatAgent<Env> {
     // `ctx` is used here: `this` does not exist before super().
     migrate(storageDb(ctx.storage));
     super(ctx, env);
+    this.gateChatFrames();
+  }
+
+  /**
+   * DESIGN §15: every WebSocket text frame passes `admitChatFrame` before
+   * the chat SDK sees it, so the model only ever sees history the server
+   * stored. The SDK installs its own `onMessage` on the instance in its
+   * constructor; this wraps that one, so it runs first.
+   */
+  private gateChatFrames(): void {
+    const sdkOnMessage = this.onMessage;
+    this.onMessage = async (connection: Connection, message: WSMessage) => {
+      if (typeof message !== "string") return sdkOnMessage(connection, message);
+      const decision = admitChatFrame(message, this.messages, Date.now());
+      switch (decision.action) {
+        case "pass":
+          return sdkOnMessage(connection, message);
+        case "rewrite":
+          return sdkOnMessage(connection, decision.frame);
+        case "refuse":
+          // End the browser's pending request, then send it the stored
+          // history so its local copy drops the refused message.
+          connection.send(
+            JSON.stringify({
+              type: WIRE.USE_CHAT_RESPONSE,
+              id: decision.id,
+              body: `Message not accepted: ${decision.reason}.`,
+              done: true,
+              error: true,
+              outcome: "error"
+            })
+          );
+          this.resyncChat(connection);
+          return;
+        case "drop":
+          this.resyncChat(connection);
+          return;
+      }
+    };
+  }
+
+  /**
+   * After a turn is saved, every connection gets the stored history. The
+   * SDK's own broadcast skips the sender, whose copy of its question lacks
+   * the server's time (src/ai/gate.ts), so the chat could not show it.
+   */
+  protected override onChatResponse(): void {
+    this.broadcast(
+      JSON.stringify({ type: WIRE.CHAT_MESSAGES, messages: this.messages })
+    );
+  }
+
+  /** Sends the stored chat history to one connection. */
+  private resyncChat(connection: Connection): void {
+    connection.send(
+      JSON.stringify({ type: WIRE.CHAT_MESSAGES, messages: this.messages })
+    );
   }
 
   /**
@@ -91,9 +180,33 @@ export class SweepAgent extends AIChatAgent<Env> {
     if (source !== "server") throw new Error("state is read-only for clients");
   }
 
+  /**
+   * §11: pushes row counts and the latest sweep to every connected browser
+   * (the SDK's state sync). Called after every write the table shows; the
+   * UI refetches rows when `change` moves.
+   */
+  private syncState(): void {
+    const sweepId = latestSweepId(this.db);
+    this.setState(
+      buildAgentState(
+        countByState(this.db),
+        sweepId === null ? null : getSweep(this.db, sweepId),
+        this.state.change
+      )
+    );
+  }
+
   // ---- REST API v1 (DESIGN §11). The Worker's only way in for REST.
 
   async handleApi(call: ApiCall): Promise<ApiReply> {
+    const reply = await this.answerApi(call);
+    // Whatever the outcome: a refused write changes nothing, and one more
+    // push is cheaper than deciding per reply.
+    if (WRITE_ROUTES.has(call.route)) this.syncState();
+    return reply;
+  }
+
+  private async answerApi(call: ApiCall): Promise<ApiReply> {
     const db = this.db;
     const now = Date.now();
     switch (call.route) {
@@ -229,6 +342,7 @@ export class SweepAgent extends AIChatAgent<Env> {
     // Any recorded check may finish a sweep item; start the next ones.
     const sweepId = runningSweepId(this.db);
     if (sweepId !== null) await this.pumpSweep(sweepId);
+    this.syncState();
     if (result.status === "recorded" && result.outcome === "dns_error") {
       const delay = dnsErrorRetryDelayMs(result.consecutiveDnsErrors);
       if (delay !== null) {
@@ -265,6 +379,7 @@ export class SweepAgent extends AIChatAgent<Env> {
     if (created.status !== "created") return created;
     await this.ensureDailySweep();
     await this.pumpSweep(created.sweepId);
+    this.syncState();
     return {
       status: "started",
       sweepId: created.sweepId,
@@ -345,157 +460,56 @@ export class SweepAgent extends AIChatAgent<Env> {
     return results;
   }
 
-  async onChatMessage(_onFinish: unknown, options?: OnChatMessageOptions) {
+  // ---- Chat (DESIGN §15).
+
+  /**
+   * The chat model: Llama 3.3 on Workers AI through `createAI`. Integration
+   * tests replace this on the instance with a scripted mock (DESIGN §19),
+   * so the chat path runs in workerd with no AI binding.
+   */
+  chatModel(): LanguageModel {
     const ai = createAI({ binding: this.env.AI });
+    return ai(CHAT_MODEL_ID, { sessionAffinity: this.sessionAffinity });
+  }
+
+  /**
+   * One chat turn (§15, §17). The gate has already reduced the request to
+   * stored history plus one new user message. Order: the kill switch (no
+   * model call, no turn counted), the turn limits (a refused turn is not
+   * counted), then the model on pruned history with a step limit.
+   */
+  async onChatMessage(_onFinish: unknown, options?: OnChatMessageOptions) {
+    if (killSwitchOn(this.env.AI_KILL_SWITCH))
+      return fixedReply(KILL_SWITCH_REPLY, Date.now());
+    const turn = consumeChatTurn(this.db, Date.now());
+    if (!turn.allowed)
+      return fixedReply(turnLimitReply(turn.retryAfterMs), Date.now());
 
     const result = streamText({
-      model: ai("@cf/meta/llama-3.3-70b-instruct-fp8-fast", {
-        sessionAffinity: this.sessionAffinity
-      }),
-      instructions: `You are a helpful assistant that can understand images. You can check the weather, get the user's timezone, run calculations, and schedule tasks. When users share images, describe what you see and answer questions about them.
-
-${getSchedulePrompt({ date: new Date() })}
-
-If the user asks to schedule a task, use the schedule tool to schedule the task.`,
-      // Prune old tool calls and reasoning to save tokens on long conversations
-      messages: pruneMessages({
-        messages: await convertToModelMessages(this.messages),
-        toolCalls: "before-last-2-messages",
-        reasoning: "before-last-message"
-      }),
-      tools: {
-        // Server-side tool: runs automatically on the server
-        getWeather: tool({
-          description: "Get the current weather for a city",
-          inputSchema: z.object({
-            city: z.string().describe("City name")
-          }),
-          execute: async ({ city }) => {
-            // Replace with a real weather API in production
-            const conditions = ["sunny", "cloudy", "rainy", "snowy"];
-            const temp = Math.floor(Math.random() * 30) + 5;
-            return {
-              city,
-              temperature: temp,
-              condition:
-                conditions[Math.floor(Math.random() * conditions.length)],
-              unit: "celsius"
-            };
-          }
-        }),
-
-        // Client-side tool: no execute function — the browser handles it
-        getUserTimezone: tool({
-          description:
-            "Get the user's timezone from their browser. Use this when you need to know the user's local time.",
-          inputSchema: z.object({})
-        }),
-
-        // Approval tool: requires user confirmation before executing
-        calculate: tool({
-          description:
-            "Perform a math calculation with two numbers. Requires user approval for large numbers.",
-          inputSchema: z.object({
-            a: z.number().describe("First number"),
-            b: z.number().describe("Second number"),
-            operator: z
-              .enum(["+", "-", "*", "/", "%"])
-              .describe("Arithmetic operator")
-          }),
-          needsApproval: async ({ a, b }) =>
-            Math.abs(a) > 1000 || Math.abs(b) > 1000,
-          execute: async ({ a, b, operator }) => {
-            const ops: Record<string, (x: number, y: number) => number> = {
-              "+": (x, y) => x + y,
-              "-": (x, y) => x - y,
-              "*": (x, y) => x * y,
-              "/": (x, y) => x / y,
-              "%": (x, y) => x % y
-            };
-            if (operator === "/" && b === 0) {
-              return { error: "Division by zero" };
-            }
-            return {
-              expression: `${a} ${operator} ${b}`,
-              result: ops[operator](a, b)
-            };
-          }
-        }),
-
-        scheduleTask: tool({
-          description:
-            "Schedule a task to be executed at a later time. Use this when the user asks to be reminded or wants something done later.",
-          inputSchema: scheduleSchema,
-          execute: async ({ when, description }) => {
-            if (when.type === "no-schedule") {
-              return "Not a valid schedule input";
-            }
-            const input =
-              when.type === "scheduled"
-                ? when.date
-                : when.type === "delayed"
-                  ? when.delayInSeconds
-                  : when.type === "cron"
-                    ? when.cron
-                    : null;
-            if (!input) return "Invalid schedule type";
-            try {
-              this.schedule(input, "executeTask", description, {
-                idempotent: true
-              });
-              return `Task scheduled: "${description}" (${when.type}: ${input})`;
-            } catch (error) {
-              return `Error scheduling task: ${error}`;
-            }
-          }
-        }),
-
-        getScheduledTasks: tool({
-          description: "List all tasks that have been scheduled",
-          inputSchema: z.object({}),
-          execute: async () => {
-            const tasks = this.getSchedules();
-            return tasks.length > 0 ? tasks : "No scheduled tasks found.";
-          }
-        }),
-
-        cancelScheduledTask: tool({
-          description: "Cancel a scheduled task by its ID",
-          inputSchema: z.object({
-            taskId: z.string().describe("The ID of the task to cancel")
-          }),
-          execute: async ({ taskId }) => {
-            try {
-              this.cancelSchedule(taskId);
-              return `Task ${taskId} cancelled.`;
-            } catch (error) {
-              return `Error cancelling task: ${error}`;
-            }
-          }
+      model: this.chatModel(),
+      instructions: SYSTEM_PROMPT_V2,
+      // §15: earlier turns as text only, within the history budget.
+      messages: await convertToModelMessages(pruneHistory(this.messages)),
+      maxOutputTokens: CHAT_MAX_OUTPUT_TOKENS,
+      // §15: a fresh repeat guard per turn (src/ai/repeat-guard.ts).
+      tools: guardRepeats(
+        buildChatTools({
+          db: this.db,
+          now: Date.now,
+          startSweep: () => this.startSweep("model"),
+          changed: () => this.syncState()
         })
-      },
-      stopWhen: isStepCount(20),
+      ),
+      // §15: a malformed or unknown tool call is a step too.
+      stopWhen: isStepCount(CHAT_MAX_STEPS),
       abortSignal: options?.abortSignal
     });
 
-    return result.toUIMessageStreamResponse();
-  }
-
-  async executeTask(description: string, _task: Schedule<string>) {
-    // Do the actual work here (send email, call API, etc.)
-    console.log(`Executing scheduled task: ${description}`);
-
-    // Notify connected clients via a broadcast event.
-    // We use broadcast() instead of saveMessages() to avoid injecting
-    // into chat history — that would cause the AI to see the notification
-    // as new context and potentially loop.
-    this.broadcast(
-      JSON.stringify({
-        type: "scheduled-task",
-        description,
-        timestamp: new Date().toISOString()
-      })
-    );
+    return result.toUIMessageStreamResponse({
+      // The answer's time, shown in the chat so an old answer reads as old.
+      messageMetadata: ({ part }) =>
+        part.type === "start" ? { created_at: Date.now() } : undefined
+    });
   }
 }
 

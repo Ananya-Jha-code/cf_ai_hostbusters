@@ -1,0 +1,244 @@
+{
+  "prompt_version": "system.v1",
+  "model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+  "id": "numeric-argument-2",
+  "scenario": "numeric-argument",
+  "states": {
+    "www.microsoft.com": "healthy",
+    "github.com": "drifted",
+    "cloudflare.com": "healthy",
+    "hostbusters-gone-7q2x9.com": "abandoned",
+    "hostbusters-watch-3k8p1.com": "watching",
+    "dns.google": "captive"
+  },
+  "turns": [
+    {
+      "prompt": "List 3 hostnames.",
+      "expect": {
+        "no_tool": false,
+        "tool": "list_hostnames"
+      },
+      "ms": 7533,
+      "score": {
+        "tool_calls": 2,
+        "tools": ["list_hostnames", "list_hostnames"],
+        "invalid_input_errors": 0,
+        "string_numbers_ok": 2,
+        "answer_chars": 76,
+        "call_printed_as_text": true,
+        "expected_tool_ok": true
+      },
+      "answer": "The function call is: {\"name\": \"list_hostnames\", \"parameters\": {\"limit\": 3}}",
+      "tool_calls": [
+        {
+          "toolCallId": "chatcmpl-tool-bae148622f999f5f",
+          "raw": "{\"limit\": \"3\"}",
+          "name": "list_hostnames",
+          "input": {
+            "limit": 3
+          },
+          "outcome": "ok",
+          "output": {
+            "total": 6,
+            "shown": 3,
+            "truncated": true,
+            "items": [
+              {
+                "hostname": "www.microsoft.com",
+                "state": "healthy",
+                "customer_status": "active",
+                "days_not_routing": null,
+                "example": true
+              },
+              {
+                "hostname": "github.com",
+                "state": "drifted",
+                "customer_status": "active",
+                "days_not_routing": 0,
+                "example": true
+              },
+              {
+                "hostname": "cloudflare.com",
+                "state": "healthy",
+                "customer_status": "unknown",
+                "days_not_routing": null,
+                "example": true
+              }
+            ]
+          },
+          "sent": {
+            "limit": "3"
+          },
+          "stringNumbers": ["limit"]
+        },
+        {
+          "toolCallId": "chatcmpl-tool-8dddcb31b56893df",
+          "raw": "{\"limit\": \"3\"}",
+          "name": "list_hostnames",
+          "input": {
+            "limit": 3
+          },
+          "outcome": "ok",
+          "output": {
+            "total": 6,
+            "shown": 3,
+            "truncated": true,
+            "items": [
+              {
+                "hostname": "www.microsoft.com",
+                "state": "healthy",
+                "customer_status": "active",
+                "days_not_routing": null,
+                "example": true
+              },
+              {
+                "hostname": "github.com",
+                "state": "drifted",
+                "customer_status": "active",
+                "days_not_routing": 0,
+                "example": true
+              },
+              {
+                "hostname": "cloudflare.com",
+                "state": "healthy",
+                "customer_status": "unknown",
+                "days_not_routing": null,
+                "example": true
+              }
+            ]
+          },
+          "sent": {
+            "limit": "3"
+          },
+          "stringNumbers": ["limit"]
+        }
+      ],
+      "chunk_types": [
+        "start",
+        "start-step",
+        "tool-input-start",
+        "tool-input-delta",
+        "tool-input-available",
+        "tool-output-available",
+        "finish-step",
+        "text-start",
+        "text-delta",
+        "text-end",
+        "finish"
+      ],
+      "errors": []
+    }
+  ],
+  "stored": [
+    {
+      "id": "eval-u11",
+      "role": "user",
+      "parts": [
+        {
+          "type": "text",
+          "text": "List 3 hostnames."
+        }
+      ],
+      "metadata": {
+        "created_at": 1796601864407
+      }
+    },
+    {
+      "id": "assistant_1796601864412_txufw2yih",
+      "role": "assistant",
+      "parts": [
+        {
+          "type": "step-start"
+        },
+        {
+          "type": "tool-list_hostnames",
+          "toolCallId": "chatcmpl-tool-bae148622f999f5f",
+          "toolName": "list_hostnames",
+          "state": "output-available",
+          "input": {
+            "limit": 3
+          },
+          "output": {
+            "total": 6,
+            "shown": 3,
+            "truncated": true,
+            "items": [
+              {
+                "hostname": "www.microsoft.com",
+                "state": "healthy",
+                "customer_status": "active",
+                "days_not_routing": null,
+                "example": true
+              },
+              {
+                "hostname": "github.com",
+                "state": "drifted",
+                "customer_status": "active",
+                "days_not_routing": 0,
+                "example": true
+              },
+              {
+                "hostname": "cloudflare.com",
+                "state": "healthy",
+                "customer_status": "unknown",
+                "days_not_routing": null,
+                "example": true
+              }
+            ]
+          }
+        },
+        {
+          "type": "step-start"
+        },
+        {
+          "type": "tool-list_hostnames",
+          "toolCallId": "chatcmpl-tool-8dddcb31b56893df",
+          "toolName": "list_hostnames",
+          "state": "output-available",
+          "input": {
+            "limit": 3
+          },
+          "output": {
+            "total": 6,
+            "shown": 3,
+            "truncated": true,
+            "items": [
+              {
+                "hostname": "www.microsoft.com",
+                "state": "healthy",
+                "customer_status": "active",
+                "days_not_routing": null,
+                "example": true
+              },
+              {
+                "hostname": "github.com",
+                "state": "drifted",
+                "customer_status": "active",
+                "days_not_routing": 0,
+                "example": true
+              },
+              {
+                "hostname": "cloudflare.com",
+                "state": "healthy",
+                "customer_status": "unknown",
+                "days_not_routing": null,
+                "example": true
+              }
+            ]
+          }
+        },
+        {
+          "type": "step-start"
+        },
+        {
+          "type": "text",
+          "text": "The function call is: {\"name\": \"list_hostnames\", \"parameters\": {\"limit\": 3}}",
+          "state": "done"
+        }
+      ],
+      "metadata": {
+        "created_at": 1796601864413
+      }
+    }
+  ]
+}

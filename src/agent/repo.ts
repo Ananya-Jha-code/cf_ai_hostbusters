@@ -63,6 +63,23 @@ export function getLiveHostname(db: Db, hostname: string): HostnameRow | null {
   return raw === undefined ? null : parseHostnameRow(raw);
 }
 
+/** Rows per state, for the agent state the UI shows (§11). */
+export function countByState(db: Db): { state: string; n: number }[] {
+  return db.exec<{ state: string; n: number }>(
+    "SELECT state, COUNT(*) AS n FROM hostnames GROUP BY state"
+  );
+}
+
+/** Every row, or the rows in one state (what listHostnames pages through). */
+export function countHostnames(db: Db, state?: State): number {
+  return state === undefined
+    ? db.exec<{ n: number }>("SELECT COUNT(*) AS n FROM hostnames")[0].n
+    : db.exec<{ n: number }>(
+        "SELECT COUNT(*) AS n FROM hostnames WHERE state = ?",
+        state
+      )[0].n;
+}
+
 export function countLiveHostnames(db: Db): number {
   return db.exec<{ n: number }>(
     "SELECT COUNT(*) AS n FROM hostnames WHERE state <> 'released'"

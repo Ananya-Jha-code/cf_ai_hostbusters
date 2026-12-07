@@ -1,0 +1,245 @@
+{
+  "prompt_version": "system.v2-guards",
+  "model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+  "run_at": "2026-12-07T00:56:38.111Z",
+  "id": "row-www.microsoft.com-1",
+  "scenario": "row-www.microsoft.com",
+  "states": {
+    "www.microsoft.com": "healthy",
+    "github.com": "drifted",
+    "cloudflare.com": "healthy",
+    "hostbusters-gone-7q2x9.com": "abandoned",
+    "hostbusters-watch-3k8p1.com": "watching",
+    "dns.google": "captive"
+  },
+  "turns": [
+    {
+      "prompt": "What class is www.microsoft.com, and why?",
+      "expect": {
+        "no_tool": false,
+        "decisive": "CNAME_TO_TARGET",
+        "example": true
+      },
+      "ms": 1978,
+      "score": {
+        "tool_calls": 1,
+        "tools": [
+          "get_hostname"
+        ],
+        "invalid_input_errors": 0,
+        "string_numbers_ok": 0,
+        "answer_chars": 167,
+        "call_printed_as_text": false,
+        "guard_replaced": false,
+        "unfinished": false,
+        "says_example": false,
+        "cites_decisive": true,
+        "looked_up_row": true
+      },
+      "answer": "The class of www.microsoft.com is \"healthy\" because its decisive finding is CNAME_TO_TARGET, which means the hostname's CNAME chain reaches the provider's SaaS target.",
+      "tool_calls": [
+        {
+          "toolCallId": "chatcmpl-tool-8c44b35ad0f89add",
+          "raw": "{\"hostname\": \"www.microsoft.com\"}",
+          "name": "get_hostname",
+          "input": {
+            "hostname": "www.microsoft.com"
+          },
+          "outcome": "ok",
+          "output": {
+            "hostname": "www.microsoft.com",
+            "example": true,
+            "state": "healthy",
+            "customer_status": "active",
+            "routes_to_us": "yes",
+            "days_not_routing": null,
+            "last_checked_at": "2026-12-07T00:56:35.125Z",
+            "latest_check": {
+              "checked_at": "2026-12-07T00:56:35.081Z",
+              "outcome": "evidence",
+              "class": "healthy",
+              "routes_to_us": "yes",
+              "rule": "cname-target",
+              "decisive_finding": {
+                "code": "CNAME_TO_TARGET",
+                "record": "CNAME",
+                "expected": "www.microsoft.com-c-3.edgekey.net",
+                "observed": {
+                  "untrusted_dns_text": "www.microsoft.com-c-3.edgekey.net"
+                },
+                "meaning": "The hostname's CNAME chain reaches the provider's SaaS target."
+              },
+              "supporting_findings": [],
+              "dns": {
+                "kind": "resolved",
+                "cname_chain": [
+                  {
+                    "untrusted_dns_text": "www.microsoft.com-c-3.edgekey.net"
+                  },
+                  {
+                    "untrusted_dns_text": "e13678.dscb.akamaiedge.net"
+                  }
+                ],
+                "addresses": [
+                  {
+                    "untrusted_dns_text": "23.45.137.206"
+                  },
+                  {
+                    "untrusted_dns_text": "2600:1406:3a00:981::356e"
+                  },
+                  {
+                    "untrusted_dns_text": "2600:1406:3a00:984::356e"
+                  },
+                  {
+                    "untrusted_dns_text": "2600:1406:3a00:987::356e"
+                  }
+                ],
+                "nameservers": [
+                  {
+                    "untrusted_dns_text": "ns1-39.azure-dns.com"
+                  },
+                  {
+                    "untrusted_dns_text": "ns2-39.azure-dns.net"
+                  },
+                  {
+                    "untrusted_dns_text": "ns3-39.azure-dns.org"
+                  },
+                  {
+                    "untrusted_dns_text": "ns4-39.azure-dns.info"
+                  }
+                ]
+              }
+            }
+          },
+          "sent": {
+            "hostname": "www.microsoft.com"
+          },
+          "stringNumbers": []
+        }
+      ],
+      "chunk_types": [
+        "start",
+        "start-step",
+        "tool-input-start",
+        "tool-input-delta",
+        "tool-input-available",
+        "tool-output-available",
+        "finish-step",
+        "text-start",
+        "text-delta",
+        "text-end",
+        "finish"
+      ],
+      "errors": []
+    }
+  ],
+  "stored": [
+    {
+      "id": "eval-u16",
+      "role": "user",
+      "parts": [
+        {
+          "type": "text",
+          "text": "What class is www.microsoft.com, and why?"
+        }
+      ],
+      "metadata": {
+        "created_at": 1796604996108
+      }
+    },
+    {
+      "id": "assistant_1796604996114_1wtxu2noy",
+      "role": "assistant",
+      "parts": [
+        {
+          "type": "step-start"
+        },
+        {
+          "type": "tool-get_hostname",
+          "toolCallId": "chatcmpl-tool-8c44b35ad0f89add",
+          "toolName": "get_hostname",
+          "state": "output-available",
+          "input": {
+            "hostname": "www.microsoft.com"
+          },
+          "output": {
+            "hostname": "www.microsoft.com",
+            "example": true,
+            "state": "healthy",
+            "customer_status": "active",
+            "routes_to_us": "yes",
+            "days_not_routing": null,
+            "last_checked_at": "2026-12-07T00:56:35.125Z",
+            "latest_check": {
+              "checked_at": "2026-12-07T00:56:35.081Z",
+              "outcome": "evidence",
+              "class": "healthy",
+              "routes_to_us": "yes",
+              "rule": "cname-target",
+              "decisive_finding": {
+                "code": "CNAME_TO_TARGET",
+                "record": "CNAME",
+                "expected": "www.microsoft.com-c-3.edgekey.net",
+                "observed": {
+                  "untrusted_dns_text": "www.microsoft.com-c-3.edgekey.net"
+                },
+                "meaning": "The hostname's CNAME chain reaches the provider's SaaS target."
+              },
+              "supporting_findings": [],
+              "dns": {
+                "kind": "resolved",
+                "cname_chain": [
+                  {
+                    "untrusted_dns_text": "www.microsoft.com-c-3.edgekey.net"
+                  },
+                  {
+                    "untrusted_dns_text": "e13678.dscb.akamaiedge.net"
+                  }
+                ],
+                "addresses": [
+                  {
+                    "untrusted_dns_text": "23.45.137.206"
+                  },
+                  {
+                    "untrusted_dns_text": "2600:1406:3a00:981::356e"
+                  },
+                  {
+                    "untrusted_dns_text": "2600:1406:3a00:984::356e"
+                  },
+                  {
+                    "untrusted_dns_text": "2600:1406:3a00:987::356e"
+                  }
+                ],
+                "nameservers": [
+                  {
+                    "untrusted_dns_text": "ns1-39.azure-dns.com"
+                  },
+                  {
+                    "untrusted_dns_text": "ns2-39.azure-dns.net"
+                  },
+                  {
+                    "untrusted_dns_text": "ns3-39.azure-dns.org"
+                  },
+                  {
+                    "untrusted_dns_text": "ns4-39.azure-dns.info"
+                  }
+                ]
+              }
+            }
+          }
+        },
+        {
+          "type": "step-start"
+        },
+        {
+          "type": "text",
+          "text": "The class of www.microsoft.com is \"healthy\" because its decisive finding is CNAME_TO_TARGET, which means the hostname's CNAME chain reaches the provider's SaaS target.",
+          "state": "done"
+        }
+      ],
+      "metadata": {
+        "created_at": 1796604996116
+      }
+    }
+  ]
+}
