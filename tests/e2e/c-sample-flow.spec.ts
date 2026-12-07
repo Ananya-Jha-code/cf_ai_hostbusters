@@ -165,9 +165,10 @@ test("sample flow: sweep, table, drawer, settings, import, chat", async ({
         SAMPLE_ROWS.map((r) => r.hostname)
       )
     );
+    // .last(): an earlier answer may name the same rows.
     if (caveat !== null)
       await expect(
-        page.locator("main > aside").getByText(caveat)
+        page.locator("main > aside").getByText(caveat).last()
       ).toBeVisible();
     await shot(`chat-${i + 1}`);
     writeJson(path.join(outDir, `chat-${i + 1}.json`), {
