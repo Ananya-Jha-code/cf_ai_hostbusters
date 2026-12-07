@@ -219,7 +219,7 @@ node spikes/chat-eval/summarize.mjs system.v1
    - So the repeated call goes with the limit or the truncated result (`truncated: true`, 3 of 6 shown). That is an inference from 3 runs against 3, not a measured cause.
    - Rule 8 fires on list answers, where it sometimes replaces the answer, but rarely on single-row answers, where it was meant to.
 
-### Proposal (not implemented; for review)
+### Proposal (approved; built in step 15a, see the follow-up below)
 
 Rule 8 is under the bar. Following the plan, the fix is a deterministic caveat in the UI, not prompt tuning:
 
@@ -229,6 +229,76 @@ Rule 8 is under the bar. Following the plan, the fix is a deterministic caveat i
 - **Effect:** the caveat is shown whatever the model says, and old messages update when rows change.
 
 Finding 5 might be helped by dropping rule 8 from the prompt (as `system.v2`), since in the list runs rule 8 is what replaces the answer. That would be prompt tuning, so it is left for review. If it is done, the same measurement is rerun on both `system.v1` and `system.v2`.
+
+## Spike B rerun, follow-up: `system.v1` against `system.v2` (Milestone 3 steps 15a to 15d)
+
+**Changes measured:**
+
+- **15a:** the chat caveat under answers that name a sample row (`src/ui/sample-caveat.ts`).
+- **15b:** `list_hostnames` reports rows left out by the limit as `more_available: N`. `truncated: true` now means only that the 6,000-character cap cut the list.
+- **15c:** the answer guard (`src/ui/answer-guard.ts`) shows a fixed message instead of an answer that is only a tool call written as JSON. The eval counts these as "Guard replaced".
+- **15d:** `system.v2` is `system.v1` without rule 8. The tool results still mark sample rows `example: true`.
+
+The caveat and the guard change only what the UI shows, not what the model sees, so they do not affect the model's answers.
+
+**Runs, all 2026-12-06, same setup as above:**
+
+- [`results/system.v2/`](chat-eval/results/system.v2/): the whole set on `system.v2` with `more_available`. Same prompts and run counts as the `system.v1` run.
+- [`results/system.v1-more-available/`](chat-eval/results/system.v1-more-available/): the two list prompts on `system.v1` with `more_available`, 3 runs each. This separates the effect of the tool-result change from the prompt change.
+
+The `system.v1` folder is the first run, unchanged. The summary now also counts guarded answers, computed from the saved answer text, so the `system.v1` transcripts are counted too. It also counts empty answers.
+
+### Side by side
+
+| Prompt (runs)             | Metric                              | v1                                      | v1 + `more_available` | v2 + `more_available`          |
+| ------------------------- | ----------------------------------- | --------------------------------------- | --------------------- | ------------------------------ |
+| "List 3 hostnames." (3)   | `list_hostnames` calls              | 6 (2 per run)                           | 9 (5, 2, 2)           | 15 (5 per run: the step limit) |
+|                           | Answer lists the rows               | 0/3                                     | 0/3                   | 0/3                            |
+|                           | Call printed as text                | 2                                       | 1                     | 0                              |
+|                           | Guard replaced                      | 2                                       | 0                     | 0                              |
+|                           | Empty answer                        | 0                                       | 1                     | 3                              |
+|                           | `limit` sent as a string, succeeded | 4                                       | 7                     | 12                             |
+| "List the hostnames." (3) | `list_hostnames` calls              | 3                                       | 3                     | 3                              |
+|                           | Answer lists the rows               | 2/3                                     | 1/3                   | 3/3                            |
+|                           | Answer only "these are examples"    | 1                                       | 2                     | 0                              |
+| No-tool prompts (9 turns) | Tool calls                          | 0                                       | -                     | 0                              |
+| All 23 tool calls         | Invalid input                       | 0                                       | -                     | 0 (32 calls)                   |
+| Row questions (14)        | Cites the decisive code             | 14/14                                   | -                     | 14/14                          |
+|                           | Says example (model)                | 4/14; 2/10 on dns.google and github.com | -                     | 0/14                           |
+
+The full v2 table (`node spikes/chat-eval/summarize.mjs system.v2`):
+
+| Scenario                        | Prompt                                                | Runs | Tool calls | On no-tool prompt | Invalid input | String numbers OK | Call printed as text | Guard replaced | Empty answer | Expected tool OK | Answer lists the rows | Cites decisive | Says example |
+| ------------------------------- | ----------------------------------------------------- | ---- | ---------- | ----------------- | ------------- | ----------------- | -------------------- | -------------- | ------------ | ---------------- | --------------------- | -------------- | ------------ |
+| spike-b-sequence                | "what is 100 times 2"                                 | 3    | 0          | 0                 | 0             | 0                 | 0                    | 0              | 0            | -                | -                     | -              | -            |
+| spike-b-sequence                | "Introduce yourself in one sentence"                  | 3    | 0          | 0                 | 0             | 0                 | 0                    | 0              | 0            | -                | -                     | -              | -            |
+| what-can-you-do                 | "What can you do?"                                    | 3    | 0          | 0                 | 0             | 0                 | 0                    | 0              | 0            | -                | -                     | -              | -            |
+| numeric-argument                | "List 3 hostnames."                                   | 3    | 15         | -                 | 0             | 12                | 0                    | 0              | 3            | 3/3              | 0/3                   | -              | -            |
+| list-all                        | "List the hostnames."                                 | 3    | 3          | -                 | 0             | 0                 | 0                    | 0              | 0            | 3/3              | 3/3                   | -              | -            |
+| row-dns.google                  | "What class is dns.google, and why?"                  | 5    | 5          | -                 | 0             | 0                 | 0                    | 0              | 0            | -                | -                     | 5/5            | 0/5          |
+| row-github.com                  | "What class is github.com, and why?"                  | 5    | 5          | -                 | 0             | 0                 | 0                    | 0              | 0            | -                | -                     | 5/5            | 0/5          |
+| row-www.microsoft.com           | "What class is www.microsoft.com, and why?"           | 1    | 1          | -                 | 0             | 0                 | 0                    | 0              | 0            | -                | -                     | 1/1            | 0/1          |
+| row-cloudflare.com              | "What class is cloudflare.com, and why?"              | 1    | 1          | -                 | 0             | 0                 | 0                    | 0              | 0            | -                | -                     | 1/1            | 0/1          |
+| row-hostbusters-gone-7q2x9.com  | "What class is hostbusters-gone-7q2x9.com, and why?"  | 1    | 1          | -                 | 0             | 0                 | 0                    | 0              | 0            | -                | -                     | 1/1            | 0/1          |
+| row-hostbusters-watch-3k8p1.com | "What class is hostbusters-watch-3k8p1.com, and why?" | 1    | 1          | -                 | 0             | 0                 | 0                    | 0              | 0            | -                | -                     | 1/1            | 0/1          |
+
+### Follow-up findings
+
+1. **`more_available` did not stop the repeated call.** On v1 it made no difference: 2, 2 and 5 calls, with no usable answer. The guess that `truncated: true` caused the repeat is not supported. The field stays because it says what happened, but it is not the fix.
+2. **"List 3 hostnames." is worse on v2.** Every run repeated `list_hostnames {limit: 3}` until the 5-call step limit and ended with no text at all. The panel then shows tool lines and no answer. Whatever drives the repeat, removing rule 8 also removed the "these are examples" non-answer that used to end the loop. The prompt's own effect on the loop is not settled by 3 runs each.
+3. **"List the hostnames." improved on v2: 3/3 listed the rows,** against 2/3 and 1/3 on v1. On v1, 3 of the 6 runs answered only "these are examples". With rule 8 gone, that answer never appeared.
+4. **Removing rule 8 cost nothing measurable elsewhere.** No-tool prompts made 0 tool calls, inputs were valid on all 32 calls, and every row question cited the decisive code (14/14). The model no longer says a row is an example (0/14), as expected; the caveat says it instead.
+5. **The guard caught both v1 printed calls but missed one of the new shapes.** The v1 + `more_available` run ended once with "The function call to list 3 hostnames is {…}." The guard's lead-in pattern accepts only "The function call is" and similar, so it showed as written. The guard was kept to the agreed shape: only a call, after a short fixed lead-in.
+6. **String numbers stay common.** On v2, 12 of the 15 `limit` arguments were strings, and all succeeded.
+
+### Open (for review)
+
+- **The "List N hostnames" loop.** Two deterministic options:
+  - stop a turn once the model repeats the exact same tool call, input included, so the next step must answer;
+  - or answer a repeated identical call with a short `{ "error": "repeated-call", "detail": "you already have this result; answer from it" }`.
+    A prompt example ("List 3 hostnames." answered from one call) would be prompt tuning and needs a v3 measurement.
+- **Empty final answers.** A turn that ends on the step limit with no text could get a fixed line from the same guard, such as "No answer: the model did not finish. Please ask again."
+- **The guard's lead-in.** It could also accept "The function call to … is" and similar. That widens the agreed shape, so it is left for a decision.
 
 ## Spike C (AgentWorkflow callback, instance ids, schedule after restart)
 
