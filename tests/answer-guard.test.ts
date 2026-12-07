@@ -25,7 +25,18 @@ describe("isToolCallAnswer", () => {
     ['{"name": "get_hostname", "arguments": {"hostname": "a.example.com"}}'],
     ['```json\n{"name": "list_hostnames", "parameters": {}}\n```'],
     ['Tool call: {"name": "list_hostnames", "parameters": {}}'],
-    ['<|python_tag|>{"name": "list_hostnames", "parameters": {}}']
+    ['<|python_tag|>{"name": "list_hostnames", "parameters": {}}'],
+    // Seen in the follow-up (system.v1 with more_available): any one
+    // lead-in sentence under 120 characters.
+    [
+      'The function call to list 3 hostnames is {"name": "list_hostnames", "parameters": {"limit": 3}}.'
+    ],
+    [
+      'To answer that, I would call: {"name": "sweep_summary", "parameters": {}}'
+    ],
+    ['Here it is:\n```json\n{"name": "sweep_summary", "parameters": {}}\n```'],
+    [`${"x".repeat(119)} {"name": "sweep_summary", "parameters": {}}`],
+    ['I checked it. {"name": "sweep_summary", "parameters": {}}']
   ])("%j is a tool call", (text) => {
     expect(isToolCallAnswer(text)).toBe(true);
   });
@@ -47,6 +58,9 @@ describe("isToolCallAnswer", () => {
     ['[{"name": "list_hostnames", "parameters": {}}]'],
     ['{"name": "list_hostnames", "parameters": {'],
     ["{}"],
+    // Two sentences before the call, or a lead-in of 120 characters or more.
+    ['Sure. The call is: {"name": "sweep_summary", "parameters": {}}'],
+    [`${"x".repeat(120)} {"name": "sweep_summary", "parameters": {}}`],
     [""],
     ["   "]
   ])("%j is not", (text) => {
