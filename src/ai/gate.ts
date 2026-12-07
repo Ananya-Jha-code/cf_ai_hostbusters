@@ -43,7 +43,7 @@ export type GateDecision =
   /** Hand the frame to the SDK unchanged. */
   | { action: "pass" }
   /** Hand this frame to the SDK instead. */
-  | { action: "rewrite"; frame: string }
+  | { action: "rewrite"; frame: string; id: string }
   /** A chat request that is not accepted: answer `id` with an error and resync. */
   | { action: "refuse"; id: string; reason: string }
   /** Ignore the frame (and resync the sender's history). */
@@ -140,6 +140,7 @@ function gateChatRequest(
 
   return {
     action: "rewrite",
+    id,
     frame: JSON.stringify({
       type: WIRE.USE_CHAT_REQUEST,
       id,

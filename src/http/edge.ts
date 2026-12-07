@@ -1,6 +1,8 @@
 // The Worker's request pipeline (DESIGN §9, §11, §17). Every request that
 // reaches the Worker comes through here; static assets are served before it.
 //
+// /api/*: the per-IP limit (429; a missing binding is 500), counted before
+//   anything else, so probing unknown paths counts too.
 // /api/v1/*: route (404, 405) -> Origin on state-changing methods (403)
 //   -> COOKIE_SECRET present (500) -> visitor: none issues a new one, an
 //   invalid cookie is 401 and cleared -> JSON body where the route has one
@@ -14,7 +16,8 @@
 // Agent routing and the handlers are injected, so the pipeline is unit
 // tested without the SDK.
 
-import { API_MAX_BODY_BYTES } from "../config/limits";
+import { API_MAX_BODY_BYTES, PER_IP_API_LIMIT } from "../config/limits";
+import { clientIp, type IpRateLimiter } from "./ip-limit";
 import { readJsonBody } from "./body";
 import {
   clearVisitorCookie,
@@ -32,6 +35,8 @@ import { matchRoute, type RouteSpec } from "./router";
 
 export interface EdgeEnv {
   COOKIE_SECRET?: string;
+  /** §17: per-IP limit on /api/*. Declared in wrangler.jsonc. */
+  API_RATE_LIMITER?: IpRateLimiter;
 }
 
 interface ApiRoute extends RouteSpec {
@@ -156,6 +161,21 @@ async function handleApi(
   env: EdgeEnv,
   deps: EdgeDeps
 ): Promise<Response> {
+  // §17: per IP, first, so a flood is turned away before any other work.
+  const limiter = env.API_RATE_LIMITER;
+  if (limiter === undefined)
+    return misconfigured("the API_RATE_LIMITER binding is missing");
+  const { success } = await limiter.limit({ key: clientIp(request.headers) });
+  if (!success) {
+    return problem(
+      429,
+      "rate-limited",
+      "too many requests from this network; try again in a minute",
+      {},
+      { "retry-after": String(PER_IP_API_LIMIT.period) }
+    );
+  }
+
   const url = new URL(request.url);
   const match = matchRoute(
     API_ROUTES as readonly ApiRoute[],
@@ -316,7 +336,9 @@ function withApiHeaders(
   return out;
 }
 
-function misconfigured(): Response {
-  console.error("COOKIE_SECRET is missing or too short; see docs/RUNBOOK.md");
+function misconfigured(
+  what = "COOKIE_SECRET is missing or too short"
+): Response {
+  console.error(`${what}; see docs/RUNBOOK.md`);
   return problem(500, "server-misconfigured");
 }

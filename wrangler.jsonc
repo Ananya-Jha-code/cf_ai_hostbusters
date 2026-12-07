@@ -32,6 +32,20 @@
       "class_name": "ReleaseWorkflow"
     }
   ],
+  // DESIGN §17: per-IP limits (src/config/limits.ts mirrors these;
+  // tests/config.test.ts checks). namespace_id: unique in the account.
+  "ratelimits": [
+    {
+      "name": "API_RATE_LIMITER",
+      "namespace_id": "1001",
+      "simple": { "limit": 120, "period": 60 }
+    },
+    {
+      "name": "CHAT_RATE_LIMITER",
+      "namespace_id": "1002",
+      "simple": { "limit": 10, "period": 60 }
+    }
+  ],
   "migrations": [
     {
       "new_sqlite_classes": ["SweepAgent"],

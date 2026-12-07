@@ -115,3 +115,14 @@ export const RATE_LIMIT_CHECK_REQUESTS = {
 } as const;
 export const RATE_LIMIT_SWEEP_STARTS = { max: 6, windowMs: 1 * HOUR } as const;
 export const MAX_SWEEPS_RUNNING = 1;
+
+// §17: per-IP limits, through the Workers Rate Limiting binding, keyed by
+// CF-Connecting-IP. On top of the per-visitor limits above: a new browser
+// is a new visitor, but not a new IP. The binding counts approximately and
+// separately in each Cloudflare location, and many people can share one
+// IP, so these are generous backstops. Mirrored in wrangler.jsonc
+// `ratelimits` (tests/config.test.ts checks); the period must be 10 or 60.
+/** Every /api/* request, new visitors included (GET /session issues them). */
+export const PER_IP_API_LIMIT = { limit: 120, period: 60 } as const;
+/** Chat turns sent over the agent WebSocket. */
+export const PER_IP_CHAT_LIMIT = { limit: 10, period: 60 } as const;

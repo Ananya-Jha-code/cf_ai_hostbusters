@@ -1,12 +1,26 @@
 // The request pipeline (DESIGN §9, §11, §17 "forged client"), with a fake
-// agent router and fake handlers. Order: route, Origin, secret, visitor,
-// body, params, handler.
+// agent router, fake handlers and a fake rate limiter. Order: the per-IP
+// limit, route, Origin, secret, visitor, body, params, handler.
 import { describe, expect, it, vi } from "vitest";
 import { newVisitorId, signVisitor, VISITOR_COOKIE } from "../src/http/cookie";
 import { handleEdge, type ApiHandler, type EdgeDeps } from "../src/http/edge";
+import type { IpRateLimiter } from "../src/http/ip-limit";
 
 const SECRET = "test-secret-0123456789abcdef0123456789abcdef";
-const ENV = { COOKIE_SECRET: SECRET };
+
+/** A fake Rate Limiting binding: records keys, allows while `allow` says so. */
+function limiter(allow: (key: string) => boolean = () => true) {
+  const keys: string[] = [];
+  const binding: IpRateLimiter = {
+    limit: async ({ key }) => {
+      keys.push(key);
+      return { success: allow(key) };
+    }
+  };
+  return { binding, keys };
+}
+
+const ENV = { COOKIE_SECRET: SECRET, API_RATE_LIMITER: limiter().binding };
 const BASE = "https://app.example-host.dev";
 
 async function cookieFor(id = newVisitorId()) {
@@ -53,7 +67,11 @@ async function problemOf(r: Response) {
 
 describe("configuration", () => {
   it("a missing or short COOKIE_SECRET is 500 everywhere, and no cookie is issued", async () => {
-    for (const env of [{}, { COOKIE_SECRET: "short" }]) {
+    const API_RATE_LIMITER = limiter().binding;
+    for (const env of [
+      { API_RATE_LIMITER },
+      { COOKIE_SECRET: "short", API_RATE_LIMITER }
+    ]) {
       for (const r of [
         req("GET", "/api/v1/session"),
         req("GET", "/agents/sweep-agent/vX")
@@ -66,6 +84,82 @@ describe("configuration", () => {
         });
       }
     }
+  });
+});
+
+describe("per-IP limit on /api/* (§17)", () => {
+  it("over the limit: 429 rate-limited (RFC 9457) with Retry-After, no visitor, no handler", async () => {
+    const handler = vi.fn(ok);
+    const { binding } = limiter(() => false);
+    const res = await handleEdge(
+      req("POST", "/api/v1/sweeps", {
+        origin: BASE,
+        headers: { "cf-connecting-ip": "198.51.100.7" }
+      }),
+      { COOKIE_SECRET: SECRET, API_RATE_LIMITER: binding },
+      deps({ "sweeps.start": handler })
+    );
+    expect(res.status).toBe(429);
+    expect(res.headers.get("retry-after")).toBe("60");
+    expect(res.headers.get("set-cookie")).toBeNull();
+    expect(await problemOf(res)).toMatchObject({
+      type: "/problems/rate-limited",
+      status: 429
+    });
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("keyed by CF-Connecting-IP; without it, one shared key", async () => {
+    const { binding, keys } = limiter();
+    const env = { COOKIE_SECRET: SECRET, API_RATE_LIMITER: binding };
+    await handleEdge(
+      req("GET", "/api/v1/session", {
+        headers: { "cf-connecting-ip": " 2001:db8::1 " }
+      }),
+      env,
+      deps()
+    );
+    await handleEdge(req("GET", "/api/v1/session"), env, deps());
+    expect(keys).toEqual(["2001:db8::1", "unknown"]);
+  });
+
+  it("counted before routing: probing unknown paths is limited too", async () => {
+    const { binding, keys } = limiter(() => false);
+    const res = await handleEdge(
+      req("GET", "/api/v1/nothing-here"),
+      { COOKIE_SECRET: SECRET, API_RATE_LIMITER: binding },
+      deps()
+    );
+    expect(res.status).toBe(429);
+    expect(keys).toHaveLength(1);
+  });
+
+  it("a missing binding is 500 server-misconfigured", async () => {
+    const res = await handleEdge(
+      req("GET", "/api/v1/session"),
+      { COOKIE_SECRET: SECRET },
+      deps()
+    );
+    expect(res.status).toBe(500);
+    expect(await problemOf(res)).toMatchObject({
+      type: "/problems/server-misconfigured"
+    });
+  });
+
+  it("/agents/* is not counted here: chat turns are limited in the agent", async () => {
+    const { binding, keys } = limiter(() => false);
+    const c = await cookieFor();
+    const res = await handleEdge(
+      req("GET", `/agents/sweep-agent/${c.id}`, {
+        cookie: c.header,
+        origin: BASE,
+        headers: { upgrade: "websocket" }
+      }),
+      { COOKIE_SECRET: SECRET, API_RATE_LIMITER: binding },
+      deps()
+    );
+    expect(res.status).toBe(200);
+    expect(keys).toEqual([]);
   });
 });
 

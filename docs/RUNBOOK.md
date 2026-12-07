@@ -28,6 +28,10 @@ Tests never read `.dev.vars`. The Workers test config (`vitest.workers.config.ts
 
 **Rotating it** logs every visitor out: their cookie no longer verifies, so each gets a 401, the edge clears the cookie, and the next page load starts a new visitor with no rows. The old visitors' data stays in their Durable Objects but is no longer reachable. There is no dual-key rotation yet.
 
+## Rate limiting bindings
+
+`wrangler.jsonc` declares two Workers Rate Limiting bindings (DESIGN §17): `API_RATE_LIMITER` (namespace `1001`, 120 requests per 60 s per IP on `/api/*`) and `CHAT_RATE_LIMITER` (namespace `1002`, 10 chat turns per 60 s per IP). A `namespace_id` must be unique in the Cloudflare account; if the account already uses `1001` or `1002` for something else, change both here and in `vitest.workers.config.ts`. Without the `API_RATE_LIMITER` binding every `/api/*` request is 500 `server-misconfigured`; without `CHAT_RATE_LIMITER` every chat turn is refused. Both are logged with the binding's name. Rate limiting bindings need Wrangler 4.36.0 or later (the project pins `^4.168.0`). They do not show in the dashboard; refusals are visible in Workers Logs as 429 responses.
+
 ## Before the public link is shared
 
-- Per-IP rate limits (DESIGN §17, Milestone 6). Per-visitor limits do not stop someone creating many visitors.
+- Per-IP rate limits: built (see above).

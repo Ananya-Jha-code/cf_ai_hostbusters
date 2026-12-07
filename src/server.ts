@@ -1,5 +1,11 @@
 import { createAI } from "agents/models/ai-sdk";
-import { routeAgentRequest, type Connection, type WSMessage } from "agents";
+import {
+  routeAgentRequest,
+  type Connection,
+  type ConnectionContext,
+  type WSMessage
+} from "agents";
+import { clientIp } from "./http/ip-limit";
 import { admitChatFrame, WIRE } from "./ai/gate";
 import { AIChatAgent, type OnChatMessageOptions } from "@cloudflare/ai-chat";
 import {
@@ -169,28 +175,68 @@ export class SweepAgent extends AIChatAgent<Env, AgentState> {
       switch (decision.action) {
         case "pass":
           return sdkOnMessage(connection, message);
-        case "rewrite":
+        case "rewrite": {
+          // §17: per IP, before the turn counts or reaches the model.
+          const refused = await this.chatIpLimit(connection);
+          if (refused !== null)
+            return this.refuseChat(connection, decision.id, refused);
           return sdkOnMessage(connection, decision.frame);
+        }
         case "refuse":
-          // End the browser's pending request, then send it the stored
-          // history so its local copy drops the refused message.
-          connection.send(
-            JSON.stringify({
-              type: WIRE.USE_CHAT_RESPONSE,
-              id: decision.id,
-              body: `Message not accepted: ${decision.reason}.`,
-              done: true,
-              error: true,
-              outcome: "error"
-            })
-          );
-          this.resyncChat(connection);
-          return;
+          return this.refuseChat(connection, decision.id, decision.reason);
         case "drop":
           this.resyncChat(connection);
           return;
       }
     };
+  }
+
+  /**
+   * Ends the browser's pending chat request with an error, then sends it
+   * the stored history so its local copy drops the refused message.
+   */
+  private refuseChat(connection: Connection, id: string, reason: string) {
+    connection.send(
+      JSON.stringify({
+        type: WIRE.USE_CHAT_RESPONSE,
+        id,
+        body: `Message not accepted: ${reason}.`,
+        done: true,
+        error: true,
+        outcome: "error"
+      })
+    );
+    this.resyncChat(connection);
+  }
+
+  /**
+   * §17: the WebSocket's client IP, kept in the connection's own state
+   * (which survives hibernation; the SDK keeps its flags apart from it),
+   * for the per-IP chat limit.
+   */
+  override async onConnect(
+    connection: Connection,
+    ctx: ConnectionContext
+  ): Promise<void> {
+    connection.setState({ ip: clientIp(ctx.request.headers) });
+    return super.onConnect(connection, ctx);
+  }
+
+  /** The per-IP chat limit: null if this turn may go on, else the reason. */
+  private async chatIpLimit(connection: Connection): Promise<string | null> {
+    const limiter = this.env.CHAT_RATE_LIMITER;
+    if (limiter === undefined) {
+      console.error(
+        "the CHAT_RATE_LIMITER binding is missing; see docs/RUNBOOK.md"
+      );
+      return "chat is not available";
+    }
+    const state = connection.state as { ip?: unknown } | null;
+    const ip = typeof state?.ip === "string" ? state.ip : "unknown";
+    const { success } = await limiter.limit({ key: ip });
+    return success
+      ? null
+      : "too many messages from this network; try again in a minute";
   }
 
   /**

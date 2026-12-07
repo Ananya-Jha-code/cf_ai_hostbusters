@@ -22,6 +22,17 @@ export default defineConfig({
           COOKIE_SECRET: "test-cookie-secret-0123456789abcdef0123456789",
           AI_KILL_SWITCH: "false"
         },
+        // §17: the same limits as wrangler.jsonc.
+        ratelimits: {
+          API_RATE_LIMITER: {
+            namespace_id: "1001",
+            simple: { limit: 120, period: 60 }
+          },
+          CHAT_RATE_LIMITER: {
+            namespace_id: "1002",
+            simple: { limit: 10, period: 60 }
+          }
+        },
         durableObjects: {
           SweepAgent: { className: "SweepAgent", useSQLite: true }
         },
