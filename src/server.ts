@@ -224,8 +224,12 @@ export class SweepAgent extends AIChatAgent<Env, AgentState> {
         return getSettingsApi(db, call.ifNoneMatch);
       case "settings.put":
         return putSettingsApi(db, call.ifMatch, call.body, now);
-      case "hostnames.import":
-        return importApi(db, call.body, now);
+      case "hostnames.import": {
+        const r = importApi(db, call.body, now);
+        // §7: as after a PATCH, a check under the new customer status.
+        for (const id of r.cancelledApprovals) await this.requestCheck(id);
+        return r.reply;
+      }
       case "hostnames.list":
         return listApi(db, call);
       case "hostnames.get":

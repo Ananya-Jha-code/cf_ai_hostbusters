@@ -29,11 +29,11 @@ import type { Db } from "./db";
 import { CustomerRef, importHostnames } from "./import";
 import {
   applyTransitionWithin,
+  changeCustomerWithin,
   getHostname,
   getSettings,
   listHostnames,
   putSettings,
-  updateCustomerWithin,
   type CustomerPatch
 } from "./repo";
 import {
@@ -223,18 +223,32 @@ function sameSettings(a: Settings, b: Settings): boolean {
 
 // ----------------------------------------------------------------- hostnames
 
-export function importApi(db: Db, body: unknown, now: number): ApiReply {
+/**
+ * POST /hostnames:import. `cancelledApprovals`: rows whose approval a
+ * status change cancelled (§7); the caller requests a check for each.
+ */
+export function importApi(
+  db: Db,
+  body: unknown,
+  now: number
+): { reply: ApiReply; cancelledApprovals: number[] } {
   const r = importHostnames(db, body, "user", now);
   if (!r.ok) {
     const detail =
       r.error === "too-many-rows"
         ? "at most 200 rows"
         : "the body must be a list of rows";
-    return fail(400, "invalid-request", detail, {
-      errors: [{ field: "", code: r.error }]
-    });
+    return {
+      reply: fail(400, "invalid-request", detail, {
+        errors: [{ field: "", code: r.error }]
+      }),
+      cancelledApprovals: []
+    };
   }
-  return json({
+  const cancelledApprovals = r.results.flatMap((x) =>
+    x.ok && x.cancelledApproval === true ? [x.id] : []
+  );
+  const reply = json({
     results: r.results.map((x) =>
       x.ok
         ? { index: x.index, outcome: x.outcome, id: x.id, hostname: x.hostname }
@@ -246,6 +260,7 @@ export function importApi(db: Db, body: unknown, now: number): ApiReply {
     ),
     counts: r.counts
   });
+  return { reply, cancelledApprovals };
 }
 
 export function listApi(
@@ -341,10 +356,9 @@ function patchWithin(
       return fail(409, "conflict", "a release is in progress", {
         reason: "release-in-progress"
       });
-    const checkId = latestCheckId(db, id);
     const pre = checkIfMatch(
       ifMatch,
-      hostnameEtag(row.id, row.version, checkId)
+      hostnameEtag(row.id, row.version, latestCheckId(db, id))
     );
     if (pre === "precondition-required")
       return fail(428, "precondition-required", "If-Match is required");
@@ -370,29 +384,12 @@ function patchWithin(
     let updated = current;
     let cancelled = false;
     if (updated === null) {
-      let version = row.version;
-      // §7: the approval was made for the old customer status.
-      if (patch.customerStatus !== undefined && row.state === "approved") {
-        const c = applyTransitionWithin(
-          db,
-          id,
-          row.approvedFrom as State,
-          "user",
-          { generation: row.generation, state: row.state, version },
-          {
-            now,
-            reason: "customer-status-changed",
-            ...(checkId !== null ? { checkId } : {})
-          }
-        );
-        if (!c.ok) throw new Error(`PATCH cancel: ${c.error}: ${c.detail}`);
-        version = c.row.version;
-        cancelled = true;
-      }
-      const r = updateCustomerWithin(db, id, version, patch, now);
+      // §7: a status change cancels an approval made for the old status.
+      const r = changeCustomerWithin(db, id, row.version, patch, now);
       if (!r.ok)
         return fail(412, "precondition-failed", "the hostname has changed");
       updated = r.row;
+      cancelled = r.cancelledApproval;
     }
     const view = hostnameView(updated, latestCheckId(db, id));
     return { reply: json(view, view.etag), cancelled };

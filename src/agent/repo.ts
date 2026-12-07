@@ -305,6 +305,64 @@ export function updateCustomerWithin(
   return { ok: true, row: getHostname(db, id) as HostnameRow };
 }
 
+export type CustomerChange =
+  | { ok: true; row: HostnameRow; cancelledApproval: boolean }
+  | { ok: false; error: "not-found" | "stale" | "release-in-progress" };
+
+/**
+ * A change of customer fields, as PATCH and import make it (§10, §11).
+ * A release in flight owns its row, so any change to a `releasing` row
+ * is refused. On an `approved` row a status change first cancels the
+ * approval back to `approved_from` (§7, reason customer-status-changed,
+ * citing the latest check): it was made for the old status. The caller
+ * requests a check when `cancelledApproval`. Joins the caller's
+ * transaction.
+ */
+export function changeCustomerWithin(
+  db: Db,
+  id: number,
+  expectedVersion: number,
+  patch: CustomerPatch,
+  now: number
+): CustomerChange {
+  const row = getHostname(db, id);
+  if (row === null) return { ok: false, error: "not-found" };
+  if (row.version !== expectedVersion) return { ok: false, error: "stale" };
+  if (row.state === "releasing")
+    return { ok: false, error: "release-in-progress" };
+  const statusChanges =
+    patch.customerStatus !== undefined &&
+    patch.customerStatus !== row.customerStatus;
+
+  let version = row.version;
+  let cancelledApproval = false;
+  if (statusChanges && row.state === "approved") {
+    const checkId =
+      db.exec<{ id: number | null }>(
+        "SELECT MAX(id) AS id FROM checks WHERE hostname_id = ?",
+        id
+      )[0]?.id ?? null;
+    const c = applyTransitionWithin(
+      db,
+      id,
+      row.approvedFrom as State,
+      "user",
+      { generation: row.generation, state: row.state, version },
+      {
+        now,
+        reason: "customer-status-changed",
+        ...(checkId !== null ? { checkId } : {})
+      }
+    );
+    if (!c.ok)
+      throw new Error(`customer change cancel: ${c.error}: ${c.detail}`);
+    version = c.row.version;
+    cancelledApproval = true;
+  }
+  const r = updateCustomerWithin(db, id, version, patch, now);
+  return r.ok ? { ok: true, row: r.row, cancelledApproval } : r;
+}
+
 export interface CheckFields {
   routesToUs: RoutesToUs | null;
   notRoutingSince: number | null;

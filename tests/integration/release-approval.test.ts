@@ -579,3 +579,58 @@ describe("PATCH customer_status on an approved row (§7, §10)", () => {
     });
   });
 });
+
+describe("import applies a customer change like PATCH (§11)", () => {
+  it("a status change on an approved row cancels the approval, then a check is requested", async () => {
+    mockDohNxdomain();
+    await inAgent("im-cancel", async (agent, db) => {
+      const id = classed(db, "gone.customer-a.com", "churned", NXDOMAIN);
+      await approve(agent, id);
+      const latest = listChecks(db, id)[0];
+      const gen = getHostname(db, id)!.generation;
+      const r = await api(agent, {
+        route: "hostnames.import",
+        body: [{ hostname: "gone.customer-a.com", customer_status: "active" }]
+      });
+      expect(body(r)).toMatchObject({ counts: { updated: 1 } });
+      const row = getHostname(db, id)!;
+      expect(row).toMatchObject({
+        state: "abandoned",
+        customerStatus: "active",
+        approvedFrom: null,
+        releaseAfter: null
+      });
+      expect(events(db, id).at(-1)).toMatchObject({
+        fromState: "approved",
+        toState: "abandoned",
+        reason: "customer-status-changed",
+        checkId: latest.id
+      });
+      // The import started one generation, the requested check another.
+      expect(row.generation).toBe(gen + 2);
+    });
+  });
+
+  it("a releasing row is refused per row; the other rows still apply", async () => {
+    await inAgent("im-releasing", async (agent, db) => {
+      const id = classed(db, "gone.customer-a.com", "churned", NXDOMAIN);
+      await approve(agent, id);
+      db.exec("UPDATE hostnames SET state = 'releasing' WHERE id = ?", id);
+      const r = await api(agent, {
+        route: "hostnames.import",
+        body: [
+          { hostname: "gone.customer-a.com", customer_status: "active" },
+          { hostname: "new.customer-b.com" }
+        ]
+      });
+      expect(body(r)).toMatchObject({
+        results: [
+          { index: 0, error: "release-in-progress" },
+          { index: 1, outcome: "created" }
+        ],
+        counts: { created: 1, refused: 1 }
+      });
+      expect(getHostname(db, id)!.customerStatus).toBe("churned");
+    });
+  });
+});
