@@ -6,7 +6,8 @@
 // recorded in DESIGN §19.
 import path from "node:path";
 import type { Page } from "@playwright/test";
-import { SAMPLE_SETTINGS } from "../../src/seed/sample";
+import { SAMPLE_ROWS, SAMPLE_SETTINGS } from "../../src/seed/sample";
+import { sampleCaveat, sampleHostnamesIn } from "../../src/ui/sample-caveat";
 import { expect, importRows, openApp, test, writeJson } from "./fixtures";
 
 const ORDER = [
@@ -149,8 +150,26 @@ test("sample flow: sweep, table, drawer, settings, import, chat", async ({
     await expect(page.locator("main > aside span[title]")).toHaveCount(
       2 * (i + 1)
     );
-    await shot(`chat-${i + 1}`);
     const stored = await storedMessages(page, visitorId);
+    // Whatever the model said: an answer naming a sample row gets the caveat.
+    const answer = stored
+      .at(-1)!
+      .parts.map((p) => {
+        const part = p as { type?: string; text?: string };
+        return part.type === "text" ? (part.text ?? "") : "";
+      })
+      .join("\n");
+    const caveat = sampleCaveat(
+      sampleHostnamesIn(
+        answer,
+        SAMPLE_ROWS.map((r) => r.hostname)
+      )
+    );
+    if (caveat !== null)
+      await expect(
+        page.locator("main > aside").getByText(caveat)
+      ).toBeVisible();
+    await shot(`chat-${i + 1}`);
     writeJson(path.join(outDir, `chat-${i + 1}.json`), {
       question,
       // What the panel shows, tool summary lines included.

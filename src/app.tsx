@@ -138,6 +138,14 @@ function Workspace({ api, visitorId }: { api: Api; visitorId: string }) {
     }, [api])
   });
   const hostnames = useHostnames(api, agentState?.change);
+  // For the chat's caveat under answers that name a sample row.
+  const sampleHostnames = useMemo(
+    () =>
+      (hostnames.rows ?? [])
+        .filter((r) => isSampleRef(r.customer_ref))
+        .map((r) => r.hostname),
+    [hostnames.rows]
+  );
 
   return (
     <div className="flex flex-col h-screen bg-kumo-elevated">
@@ -217,7 +225,12 @@ function Workspace({ api, visitorId }: { api: Api; visitorId: string }) {
           />
         </section>
         <aside className="min-h-[32rem] lg:min-h-0 border-t lg:border-t-0 lg:border-l border-kumo-line">
-          <ChatPanel agent={agent} connected={connected} now={now} />
+          <ChatPanel
+            agent={agent}
+            connected={connected}
+            now={now}
+            sampleHostnames={sampleHostnames}
+          />
         </aside>
       </main>
 

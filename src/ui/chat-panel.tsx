@@ -19,6 +19,7 @@ import {
   CaretDownIcon,
   ChatCircleDotsIcon,
   GearIcon,
+  InfoIcon,
   PaperPlaneRightIcon,
   StopIcon,
   TrashIcon,
@@ -26,6 +27,7 @@ import {
 } from "@phosphor-icons/react";
 import { CHAT_MESSAGE_MAX_CHARS } from "../config/limits";
 import { messageTime } from "./format";
+import { sampleCaveat, sampleHostnamesIn } from "./sample-caveat";
 import { SafeMarkdown } from "./safe-markdown";
 import { toolSummary } from "./tool-summary";
 
@@ -123,6 +125,34 @@ function ToolPartView({ part }: { part: UIMessage["parts"][number] }) {
   return null;
 }
 
+/**
+ * A fixed line under an answer that names a sample hostname, whatever the
+ * model said (src/ui/sample-caveat.ts). No title attribute: the e2e test
+ * counts titled spans as message times.
+ */
+function SampleCaveat({
+  message,
+  sampleHostnames
+}: {
+  message: UIMessage;
+  sampleHostnames: readonly string[];
+}) {
+  if (message.role !== "assistant") return null;
+  const text = message.parts
+    .map((p) => (p.type === "text" ? p.text : ""))
+    .join("\n");
+  const caveat = sampleCaveat(sampleHostnamesIn(text, sampleHostnames));
+  if (caveat === null) return null;
+  return (
+    <div className="flex justify-start">
+      <div className="max-w-[85%] flex items-start gap-1.5 text-xs text-kumo-subtle">
+        <InfoIcon size={14} className="mt-px shrink-0 text-kumo-brand" />
+        <span>{caveat}</span>
+      </div>
+    </div>
+  );
+}
+
 /** When the server stamped a message; nothing for an unstamped one. */
 function MessageTime({
   metadata,
@@ -147,12 +177,15 @@ function MessageTime({
 export function ChatPanel({
   agent,
   connected,
-  now
+  now,
+  sampleHostnames
 }: {
   agent: Agent;
   connected: boolean;
   /** For each message's "5 min ago" (useNow). */
   now: number;
+  /** Sample rows' hostnames, for the caveat under answers naming them. */
+  sampleHostnames: readonly string[];
 }) {
   const [input, setInput] = useState("");
   const messagesEndRef = useRef<HTMLDivElement>(null);
@@ -294,6 +327,10 @@ export function ChatPanel({
 
                   return null;
                 })}
+                <SampleCaveat
+                  message={message}
+                  sampleHostnames={sampleHostnames}
+                />
                 <MessageTime
                   metadata={message.metadata}
                   now={now}
