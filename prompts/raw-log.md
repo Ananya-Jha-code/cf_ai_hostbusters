@@ -1159,3 +1159,9 @@ F5. Live e2e: an env flag skips the chat steps, so live runs don't use
 
 Commit each part, including prompts/raw-log.md, and stop.
 </pasted_content id="0656">
+
+### 2026-12-07T04:19:54.062Z (session 1be0e0cd)
+
+Log one line per chat turn: model calls, input/output tokens as
+reported (or "missing"), neurons charged, budget used so far. No message
+content. Commit and stop.

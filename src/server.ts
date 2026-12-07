@@ -82,6 +82,7 @@ import {
 } from "./ai/replies";
 import { NEURON_BUDGET_NAME } from "./agent/neuron-budget";
 import { stepNeurons, type BudgetStatus } from "./core/budget";
+import { addCall, formatTurnLog, newTurnUsage } from "./ai/turn-log";
 import type { AgentChatBudget } from "./agent/state";
 import {
   CHAT_MAX_OUTPUT_TOKENS,
@@ -322,15 +323,16 @@ export class SweepAgent extends AIChatAgent<Env, AgentState> {
     return this.seeBudget(await this.budgetStub().status(Date.now()));
   }
 
-  /** One model call's neurons, from the usage the provider reported. */
-  private async chargeChat(usage: Parameters<typeof stepNeurons>[0]) {
+  /** Charges one model call's neurons; the status after, or null if not charged. */
+  private async chargeChat(neurons: number): Promise<BudgetStatus | null> {
     try {
-      this.seeBudget(
-        await this.budgetStub().charge(stepNeurons(usage), Date.now())
+      return this.seeBudget(
+        await this.budgetStub().charge(neurons, Date.now())
       );
     } catch (e) {
       // The answer still goes out; the next turn's check sees the budget.
       console.error("neuron budget not charged", e);
+      return null;
     }
   }
 
@@ -862,14 +864,36 @@ export class SweepAgent extends AIChatAgent<Env, AgentState> {
    * counted), then the model on pruned history with a step limit.
    */
   async onChatMessage(_onFinish: unknown, options?: OnChatMessageOptions) {
-    if (killSwitchOn(this.env.AI_KILL_SWITCH))
+    // One log line per turn: calls, reported tokens, neurons, budget used.
+    // No message content.
+    const usage = newTurnUsage();
+    let logged = false;
+    const logTurn = (outcome: string) => {
+      if (logged) return;
+      logged = true;
+      console.log(formatTurnLog(usage, outcome));
+    };
+    const seen = (b: BudgetStatus) => {
+      usage.budgetUsed = b.used;
+      usage.budget = b.budget;
+    };
+
+    if (killSwitchOn(this.env.AI_KILL_SWITCH)) {
+      logTurn("kill-switch");
       return fixedReply(KILL_SWITCH_REPLY, Date.now());
+    }
     // The global daily budget: no model call, no turn counted.
-    if ((await this.chatBudgetStatus()).exhausted)
+    const budget = await this.chatBudgetStatus();
+    seen(budget);
+    if (budget.exhausted) {
+      logTurn("budget-spent");
       return fixedReply(BUDGET_REPLY, Date.now());
+    }
     const turn = consumeChatTurn(this.db, Date.now());
-    if (!turn.allowed)
+    if (!turn.allowed) {
+      logTurn("turn-limit");
       return fixedReply(turnLimitReply(turn.retryAfterMs), Date.now());
+    }
 
     const result = streamText({
       model: this.chatModel(),
@@ -889,8 +913,18 @@ export class SweepAgent extends AIChatAgent<Env, AgentState> {
       // §15: a malformed or unknown tool call is a step too.
       stopWhen: isStepCount(CHAT_MAX_STEPS),
       // Each model call is charged to the global budget as it finishes.
-      onStepFinish: async ({ usage }) => {
-        await this.chargeChat(usage);
+      onStepFinish: async (step) => {
+        const neurons = stepNeurons(step.usage);
+        const after = await this.chargeChat(neurons);
+        addCall(usage, step.usage, neurons);
+        if (after !== null) seen(after);
+      },
+      onFinish: () => logTurn("finished"),
+      onAbort: () => logTurn("aborted"),
+      onError: ({ error }) => {
+        // As the SDK's default onError does; then the turn's line.
+        console.error(error);
+        logTurn("error");
       },
       abortSignal: options?.abortSignal
     });

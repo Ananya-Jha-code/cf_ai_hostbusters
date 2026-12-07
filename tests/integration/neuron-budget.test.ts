@@ -6,7 +6,7 @@
 // chat are not affected.
 import { runInDurableObject } from "cloudflare:test";
 import { env } from "cloudflare:workers";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { CHAT_NEURONS_PER_CALL_FALLBACK } from "../../src/config/limits";
 import { BUDGET_REPLY } from "../../src/core/budget";
 import { neuronsFor } from "../../src/core/neurons";
@@ -151,5 +151,59 @@ describe("chat and the budget", () => {
     client = await chatOn("nb-shared");
     await client.useModel(scriptedModel([{ text: "b" }]));
     expect(streamedText(await send(client, "r1", "hello"))).toBe(BUDGET_REPLY);
+  });
+});
+
+describe("one log line per chat turn", () => {
+  const turnLines = (spy: { mock: { calls: unknown[][] } }) =>
+    spy.mock.calls
+      .map((c) => String(c[0]))
+      .filter((l) => l.startsWith("chat turn:"));
+
+  it("calls, reported tokens, neurons and the budget used; no message content", async () => {
+    client = await chatOn("nb-log");
+    await client.useModel(
+      scriptedModel([
+        { tool: "sweep_summary", input: {} },
+        { text: "Secret answer text" }
+      ])
+    );
+    const log = vi.spyOn(console, "log");
+    await send(client, "r1", "a private question about acme-corp");
+    const lines = turnLines(log);
+    log.mockRestore();
+
+    const used = (await budget("nb-log").status(Date.now())).used;
+    expect(lines).toEqual([
+      `chat turn: outcome=finished calls=2 input=20 output=10 neurons=${(2 * neuronsFor(10, 5)).toFixed(1)} budget_used=${used.toFixed(1)}/8000`
+    ]);
+    expect(lines[0]).not.toMatch(/acme-corp|private|Secret|sweep_summary/);
+  });
+
+  it("missing usage is logged as missing", async () => {
+    client = await chatOn("nb-log-missing");
+    await client.useModel(
+      scriptedModel([{ text: "hello" }], { reportUsage: false })
+    );
+    const log = vi.spyOn(console, "log");
+    await send(client, "r1", "hello");
+    const lines = turnLines(log);
+    log.mockRestore();
+    expect(lines).toEqual([
+      "chat turn: outcome=finished calls=1 input=missing output=missing neurons=100.0 budget_used=100.0/8000"
+    ]);
+  });
+
+  it("a turn answered without the model logs 0 calls", async () => {
+    await budget("nb-log-spent").charge(8000, Date.now());
+    client = await chatOn("nb-log-spent");
+    await client.useModel(scriptedModel([{ text: "unused" }]));
+    const log = vi.spyOn(console, "log");
+    await send(client, "r1", "hello");
+    const lines = turnLines(log);
+    log.mockRestore();
+    expect(lines).toEqual([
+      "chat turn: outcome=budget-spent calls=0 input=0 output=0 neurons=0.0 budget_used=8000.0/8000"
+    ]);
   });
 });
