@@ -136,12 +136,18 @@ describe("startSweepToolResult", () => {
       note: "Checks run in the background. Classes are not known yet; call sweep_summary later."
     });
   });
-  it("already running, no settings, rate limited", () => {
+  it("already running, halted, no settings, rate limited", () => {
     expect(
       startSweepToolResult({ status: "already-running", sweepId: 2 })
     ).toEqual({
       status: "already-running",
       sweep_id: 2
+    });
+    expect(startSweepToolResult({ status: "halted", sweepId: 3 })).toEqual({
+      status: "halted",
+      sweep_id: 3,
+      detail:
+        "A sweep was halted because many hostnames stopped routing at once. The user must acknowledge it in the app before a new sweep."
     });
     expect(startSweepToolResult({ status: "no-settings" })).toEqual({
       status: "no-settings",

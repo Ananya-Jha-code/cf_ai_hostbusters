@@ -18,12 +18,14 @@
 
 import { z } from "zod";
 import { CHECK_STUCK_AFTER_MS } from "../config/limits";
+import { routingFlipped } from "../core/breaker";
 import { selectStuckChecks } from "../core/check-plan";
 import { CLOUDFLARE_RANGES } from "../core/cloudflare-ranges";
 import { dnsErrorFindings, evaluate } from "../core/findings";
 import type { State } from "../core/transition";
 import type { CollectResult } from "../dns/evidence";
 import type { Db } from "./db";
+import { noteRoutingFlipWithin } from "./sweeps";
 import {
   applyTransitionWithin,
   getHostname,
@@ -188,6 +190,15 @@ export function recordCheckWithin(
         `check transition failed: ${result.error}: ${result.detail}`
       );
     }
+  }
+
+  // §14 circuit breaker: a check for a sweep's item that moved routing
+  // from yes to no counts toward halting that sweep, in this transaction.
+  if (
+    input.sweepId !== null &&
+    routingFlipped(row.routesToUs, checkRow.routesToUs)
+  ) {
+    noteRoutingFlipWithin(db, input.sweepId, row.id, now);
   }
 
   // 6.

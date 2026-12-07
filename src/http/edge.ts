@@ -75,7 +75,12 @@ export const API_ROUTES = [
     path: "/api/v1/hostnames/{id}/check"
   },
   { name: "sweeps.start", method: "POST", path: "/api/v1/sweeps" },
-  { name: "sweeps.get", method: "GET", path: "/api/v1/sweeps/{id}" }
+  { name: "sweeps.get", method: "GET", path: "/api/v1/sweeps/{id}" },
+  {
+    name: "sweeps.acknowledge",
+    method: "POST",
+    path: "/api/v1/sweeps/{id}/acknowledge"
+  }
 ] as const satisfies readonly ApiRoute[];
 
 export type RouteName =
@@ -90,7 +95,8 @@ export type RouteName =
   | "hostnames.events"
   | "hostnames.check"
   | "sweeps.start"
-  | "sweeps.get";
+  | "sweeps.get"
+  | "sweeps.acknowledge";
 
 export interface ApiContext {
   request: Request;

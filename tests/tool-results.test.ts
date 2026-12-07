@@ -396,7 +396,10 @@ describe("sweep_summary result", () => {
     inFlight: 0,
     pending: 0,
     byClass: { healthy: 1, abandoned: 2 } as SweepView["byClass"],
-    haltedReason: null
+    haltedReason: null,
+    flipped: 0,
+    acknowledgedAt: null,
+    etagSeq: 0
   };
   it("counts by class and whether it was halted", () => {
     expect(sweepSummaryResult(view)).toEqual({
@@ -417,6 +420,13 @@ describe("sweep_summary result", () => {
     expect(
       sweepSummaryResult({ ...view, haltedReason: "circuit-breaker" })
     ).toMatchObject({ status: "halted" });
+    expect(
+      sweepSummaryResult({
+        ...view,
+        haltedReason: "circuit-breaker",
+        acknowledgedAt: NOW
+      })
+    ).toMatchObject({ status: "finished" });
   });
   it("no sweep yet", () => {
     expect(sweepSummaryResult(null)).toEqual({

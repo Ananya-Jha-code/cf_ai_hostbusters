@@ -18,7 +18,10 @@ const sweep: SweepView = {
   inFlight: 2,
   pending: 1,
   byClass: { healthy: 1 } as SweepView["byClass"],
-  haltedReason: null
+  haltedReason: null,
+  flipped: 0,
+  acknowledgedAt: null,
+  etagSeq: 0
 };
 
 describe("buildAgentState", () => {
@@ -68,6 +71,19 @@ describe("buildAgentState", () => {
       buildAgentState([], { ...sweep, haltedReason: "circuit-breaker" }, 0)
         .sweep?.status
     ).toBe("halted");
+    // Acknowledged (§14): no longer halted.
+    expect(
+      buildAgentState(
+        [],
+        {
+          ...sweep,
+          finishedAt: 2000,
+          haltedReason: "circuit-breaker",
+          acknowledgedAt: 3000
+        },
+        0
+      ).sweep?.status
+    ).toBe("finished");
   });
 
   it("an unknown state in the counts is refused, not shown", () => {

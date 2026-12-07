@@ -20,7 +20,8 @@ import {
   hostnameEtag,
   IF_MATCH_SYNTAX_DETAIL,
   ifNoneMatchHits,
-  settingsEtag
+  settingsEtag,
+  sweepEtag
 } from "../http/etag";
 import type { ProblemSlug } from "../http/problem";
 import type { Db } from "./db";
@@ -40,7 +41,12 @@ import {
   parseCheckRow,
   parseEventRow
 } from "./rows";
-import { closeSweepWithin, getSweep, runningSweepId } from "./sweeps";
+import {
+  acknowledgeSweepWithin,
+  closeSweepWithin,
+  getSweep,
+  runningSweepId
+} from "./sweeps";
 import {
   checkView,
   eventView,
@@ -65,7 +71,8 @@ export type ApiCall =
   | { route: "hostnames.events"; id: number; limit: number; after?: Cursor }
   | { route: "hostnames.check"; id: number }
   | { route: "sweeps.start" }
-  | { route: "sweeps.get"; id: number };
+  | { route: "sweeps.get"; id: number }
+  | { route: "sweeps.acknowledge"; id: number; ifMatch: string | null };
 
 export type FieldError = { field: string; code: string; detail?: string };
 
@@ -395,7 +402,41 @@ export function eventsApi(
 
 export function getSweepApi(db: Db, id: number): ApiReply {
   const s = getSweep(db, id);
-  return s === null ? notFound() : json(sweepView(s));
+  return s === null
+    ? notFound()
+    : json(sweepView(s), sweepEtag(s.id, s.etagSeq));
+}
+
+/**
+ * §14: POST /sweeps/{id}/acknowledge. If-Match against
+ * "sweep.<id>.<etagSeq>", in the write's transaction, so an operator
+ * acknowledges only the halt they saw.
+ */
+export function acknowledgeSweepApi(
+  db: Db,
+  id: number,
+  ifMatch: string | null,
+  now: number
+): ApiReply {
+  return db.transaction(() => {
+    const s = getSweep(db, id);
+    if (s === null) return notFound();
+    const pre = checkIfMatch(ifMatch, sweepEtag(s.id, s.etagSeq));
+    if (pre === "precondition-required")
+      return fail(428, "precondition-required", "If-Match is required");
+    if (pre === "invalid")
+      return fail(400, "invalid-request", IF_MATCH_SYNTAX_DETAIL);
+    if (pre === "precondition-failed")
+      return fail(412, "precondition-failed", "the sweep has changed");
+    const r = acknowledgeSweepWithin(db, id, now);
+    if (r.status === "not-found") return notFound();
+    if (r.status === "not-halted")
+      return fail(409, "conflict", "the sweep is not halted", {
+        reason: "not-halted"
+      });
+    const after = getSweep(db, id)!;
+    return json(sweepView(after), sweepEtag(after.id, after.etagSeq));
+  });
 }
 
 // --------------------------------------------------------------- rate limits

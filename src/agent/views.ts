@@ -117,6 +117,8 @@ export function sweepView(s: SweepView) {
     in_flight: s.inFlight,
     pending: s.pending,
     by_class: s.byClass,
-    halted_reason: s.haltedReason
+    halted_reason: s.haltedReason,
+    flipped: s.flipped,
+    acknowledged_at: s.acknowledgedAt
   };
 }

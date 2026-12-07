@@ -266,7 +266,7 @@ export function sweepSummaryResult(view: SweepView | null) {
   return {
     sweep_id: view.id,
     status:
-      view.haltedReason !== null
+      view.haltedReason !== null && view.acknowledgedAt === null
         ? "halted"
         : view.finishedAt === null
           ? "running"
@@ -332,6 +332,7 @@ export function importToolResult(
 export type SweepStart =
   | { status: "started"; sweepId: number; total: number }
   | { status: "already-running"; sweepId: number }
+  | { status: "halted"; sweepId: number }
   | { status: "no-settings" }
   | { status: "rate-limited"; retryAfterSeconds: number };
 
@@ -347,6 +348,13 @@ export function startSweepToolResult(r: SweepStart) {
       };
     case "already-running":
       return { status: "already-running", sweep_id: r.sweepId };
+    case "halted":
+      return {
+        status: "halted",
+        sweep_id: r.sweepId,
+        detail:
+          "A sweep was halted because many hostnames stopped routing at once. The user must acknowledge it in the app before a new sweep."
+      };
     case "no-settings":
       return {
         status: "no-settings",

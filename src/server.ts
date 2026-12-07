@@ -29,6 +29,7 @@ import {
 } from "./agent/state";
 import { migrate } from "./agent/schema";
 import {
+  acknowledgeSweepApi,
   checksApi,
   consumeRateLimit,
   eventsApi,
@@ -80,6 +81,7 @@ export { CheckWorkflow } from "./workflows/check";
 export type StartSweepResult =
   | { status: "started"; sweepId: number; total: number }
   | { status: "already-running"; sweepId: number }
+  | { status: "halted"; sweepId: number }
   | { status: "no-settings" };
 
 export type RequestCheckResult =
@@ -96,7 +98,8 @@ const WRITE_ROUTES: ReadonlySet<ApiCall["route"]> = new Set([
   "hostnames.import",
   "hostnames.patch",
   "hostnames.check",
-  "sweeps.start"
+  "sweeps.start",
+  "sweeps.acknowledge"
 ]);
 
 export class SweepAgent extends AIChatAgent<Env, AgentState> {
@@ -267,6 +270,14 @@ export class SweepAgent extends AIChatAgent<Env, AgentState> {
             sweep_id: r.sweepId
           });
         }
+        if (r.status === "halted") {
+          return problemReply(
+            409,
+            "sweep-halted",
+            "a sweep was halted by the circuit breaker; acknowledge it first",
+            { sweep_id: r.sweepId }
+          );
+        }
         return jsonReply(
           { sweep_id: r.sweepId, total: r.total },
           undefined,
@@ -275,6 +286,8 @@ export class SweepAgent extends AIChatAgent<Env, AgentState> {
       }
       case "sweeps.get":
         return getSweepApi(db, call.id);
+      case "sweeps.acknowledge":
+        return acknowledgeSweepApi(db, call.id, call.ifMatch, now);
     }
   }
 

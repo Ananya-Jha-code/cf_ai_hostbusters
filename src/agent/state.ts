@@ -62,8 +62,9 @@ export function buildAgentState(
         ? null
         : {
             id: sweep.id,
+            // Halted until acknowledged (§14); then it reads as finished.
             status:
-              sweep.haltedReason !== null
+              sweep.haltedReason !== null && sweep.acknowledgedAt === null
                 ? "halted"
                 : sweep.finishedAt === null
                   ? "running"
