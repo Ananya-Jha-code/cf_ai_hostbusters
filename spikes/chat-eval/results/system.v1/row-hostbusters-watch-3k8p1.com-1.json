@@ -1,0 +1,174 @@
+{
+  "prompt_version": "system.v1",
+  "model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+  "id": "row-hostbusters-watch-3k8p1.com-1",
+  "scenario": "row-hostbusters-watch-3k8p1.com",
+  "states": {
+    "www.microsoft.com": "healthy",
+    "github.com": "drifted",
+    "cloudflare.com": "healthy",
+    "hostbusters-gone-7q2x9.com": "abandoned",
+    "hostbusters-watch-3k8p1.com": "watching",
+    "dns.google": "captive"
+  },
+  "turns": [
+    {
+      "prompt": "What class is hostbusters-watch-3k8p1.com, and why?",
+      "expect": {
+        "no_tool": false,
+        "decisive": "NXDOMAIN",
+        "example": true
+      },
+      "ms": 5106,
+      "score": {
+        "tool_calls": 1,
+        "tools": ["get_hostname"],
+        "invalid_input_errors": 0,
+        "string_numbers_ok": 0,
+        "answer_chars": 233,
+        "call_printed_as_text": false,
+        "says_example": false,
+        "cites_decisive": true,
+        "looked_up_row": true
+      },
+      "answer": "The class of hostbusters-watch-3k8p1.com is watching, because it is an unknown customer and does not route to us, but has only been not routing for 0 days. The decisive finding is NXDOMAIN, meaning the hostname does not exist in DNS.",
+      "tool_calls": [
+        {
+          "toolCallId": "chatcmpl-tool-94534e3019474931",
+          "raw": "{\"hostname\": \"hostbusters-watch-3k8p1.com\"}",
+          "name": "get_hostname",
+          "input": {
+            "hostname": "hostbusters-watch-3k8p1.com"
+          },
+          "outcome": "ok",
+          "output": {
+            "hostname": "hostbusters-watch-3k8p1.com",
+            "example": true,
+            "state": "watching",
+            "customer_status": "unknown",
+            "routes_to_us": "no",
+            "days_not_routing": 0,
+            "last_checked_at": "2026-12-07T00:05:25.493Z",
+            "latest_check": {
+              "checked_at": "2026-12-07T00:05:25.434Z",
+              "outcome": "evidence",
+              "class": "watching",
+              "routes_to_us": "no",
+              "rule": "nxdomain",
+              "decisive_finding": {
+                "code": "NXDOMAIN",
+                "meaning": "The hostname does not exist in DNS."
+              },
+              "supporting_findings": [
+                {
+                  "code": "NOT_ROUTING_FOR_DAYS",
+                  "observed": {
+                    "untrusted_dns_text": "0"
+                  }
+                }
+              ],
+              "dns": {
+                "kind": "nxdomain",
+                "nameservers": []
+              }
+            }
+          },
+          "sent": {
+            "hostname": "hostbusters-watch-3k8p1.com"
+          },
+          "stringNumbers": []
+        }
+      ],
+      "chunk_types": [
+        "start",
+        "start-step",
+        "tool-input-start",
+        "tool-input-delta",
+        "tool-input-available",
+        "tool-output-available",
+        "finish-step",
+        "text-start",
+        "text-delta",
+        "text-end",
+        "finish"
+      ],
+      "errors": []
+    }
+  ],
+  "stored": [
+    {
+      "id": "eval-u21",
+      "role": "user",
+      "parts": [
+        {
+          "type": "text",
+          "text": "What class is hostbusters-watch-3k8p1.com, and why?"
+        }
+      ],
+      "metadata": {
+        "created_at": 1796601926326
+      }
+    },
+    {
+      "id": "assistant_1796601926333_nj4sw9s62",
+      "role": "assistant",
+      "parts": [
+        {
+          "type": "step-start"
+        },
+        {
+          "type": "tool-get_hostname",
+          "toolCallId": "chatcmpl-tool-94534e3019474931",
+          "toolName": "get_hostname",
+          "state": "output-available",
+          "input": {
+            "hostname": "hostbusters-watch-3k8p1.com"
+          },
+          "output": {
+            "hostname": "hostbusters-watch-3k8p1.com",
+            "example": true,
+            "state": "watching",
+            "customer_status": "unknown",
+            "routes_to_us": "no",
+            "days_not_routing": 0,
+            "last_checked_at": "2026-12-07T00:05:25.493Z",
+            "latest_check": {
+              "checked_at": "2026-12-07T00:05:25.434Z",
+              "outcome": "evidence",
+              "class": "watching",
+              "routes_to_us": "no",
+              "rule": "nxdomain",
+              "decisive_finding": {
+                "code": "NXDOMAIN",
+                "meaning": "The hostname does not exist in DNS."
+              },
+              "supporting_findings": [
+                {
+                  "code": "NOT_ROUTING_FOR_DAYS",
+                  "observed": {
+                    "untrusted_dns_text": "0"
+                  }
+                }
+              ],
+              "dns": {
+                "kind": "nxdomain",
+                "nameservers": []
+              }
+            }
+          }
+        },
+        {
+          "type": "step-start"
+        },
+        {
+          "type": "text",
+          "text": "The class of hostbusters-watch-3k8p1.com is watching, because it is an unknown customer and does not route to us, but has only been not routing for 0 days. The decisive finding is NXDOMAIN, meaning the hostname does not exist in DNS.",
+          "state": "done"
+        }
+      ],
+      "metadata": {
+        "created_at": 1796601926334
+      }
+    }
+  ]
+}

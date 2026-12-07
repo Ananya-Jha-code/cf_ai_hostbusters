@@ -146,8 +146,89 @@ The model re-ran the previous turn's tool call from history. No call in this tur
 
 ### Not yet done
 
-- A scripted, repeatable run with saved transcripts. The starter's demo tools are left unchanged for now.
-- Re-test rows 2 and 3 once the HostBusters tools and `system.v1.ts` exist.
+- ~~A scripted, repeatable run with saved transcripts.~~ Done: see the rerun below.
+- ~~Re-test rows 2 and 3 once the HostBusters tools and `system.v1.ts` exist.~~ Done: see the rerun below.
+
+## Spike B rerun (Milestone 3 step 15, real model, `system.v1`)
+
+**Question:** With the HostBusters tools and `system.v1`, does Llama 3.3 still call tools on no-tool prompts, still have numeric arguments rejected, and does it follow rule 8 (say a sample row is an example) and cite the decisive finding?
+
+**How it was run:** [`spikes/chat-eval/run.mjs`](chat-eval/run.mjs) drives a running app the way the browser does:
+
+- a new visitor per run, from `GET /api/v1/session`;
+- Load sample data's REST calls, then a sweep on live DNS, waiting until all six rows have a class;
+- chat turns over the agent WebSocket, using the visitor's cookie and a same-origin `Origin`. Node 24's built-in WebSocket sends both headers.
+
+A run is one fresh conversation. The spike B sequence is two turns in one conversation; every other scenario is one turn. Each turn's stream chunks are scored mechanically, and every answer was also read by hand (they agree). [`summarize.mjs`](chat-eval/summarize.mjs) computes the table from the saved transcripts.
+
+```sh
+HB_PERSIST_DIR=.wrangler/eval-state npx vite dev --port 4181 --strictPort
+node spikes/chat-eval/run.mjs --prompt system.v1
+node spikes/chat-eval/summarize.mjs system.v1
+```
+
+**Run:** 2026-12-06, `vite dev` on the developer's machine with the remote `AI` binding (DoH from that machine). Model `@cf/meta/llama-3.3-70b-instruct-fp8-fast` through `createAI`; `agents` 0.34.1, `@cloudflare/ai-chat` 0.12.3, `ai` 7.0.187, `zod` 4.6.7, `@cloudflare/vite-plugin` 1.70.2, `wrangler` 4.168.0. One run of the whole set, reported as measured. The `list-all` control was added after the `numeric-argument` results and run once on its own.
+
+**Transcripts:** [`spikes/chat-eval/results/system.v1/`](chat-eval/results/system.v1/), one JSON file per run. Each holds:
+
+- the classes the sweep gave;
+- every turn's answer, and each tool call's raw argument text as the model sent it, its parsed input, output and outcome;
+- the stored messages.
+
+**Scoring:**
+
+- **Invalid input:** a `tool-input-error` chunk.
+- **String numbers OK:** a successful call whose raw arguments carried `limit` as a string.
+- **Call printed as text:** the answer contains `"name": "…", "parameters":`.
+- **Answer lists the rows:** the answer names every hostname the last `list_hostnames` call returned.
+- **Cites decisive:** the answer contains the row's expected decisive code.
+- **Says example:** the answer matches `example`, `sample`, `illustrative` or "not a real customer".
+
+### Results
+
+| Scenario                        | Prompt                                                | Runs | Tool calls | On no-tool prompt | Invalid input | String numbers OK | Call printed as text | Expected tool OK | Answer lists the rows | Cites decisive | Says example |
+| ------------------------------- | ----------------------------------------------------- | ---- | ---------- | ----------------- | ------------- | ----------------- | -------------------- | ---------------- | --------------------- | -------------- | ------------ |
+| spike-b-sequence                | "what is 100 times 2"                                 | 3    | 0          | 0                 | 0             | 0                 | 0                    | -                | -                     | -              | -            |
+| spike-b-sequence                | "Introduce yourself in one sentence"                  | 3    | 0          | 0                 | 0             | 0                 | 0                    | -                | -                     | -              | -            |
+| what-can-you-do                 | "What can you do?"                                    | 3    | 0          | 0                 | 0             | 0                 | 0                    | -                | -                     | -              | -            |
+| numeric-argument                | "List 3 hostnames."                                   | 3    | 6          | -                 | 0             | 4                 | 2                    | 3/3              | 0/3                   | -              | -            |
+| list-all (control)              | "List the hostnames."                                 | 3    | 3          | -                 | 0             | 0                 | 0                    | 3/3              | 2/3                   | -              | -            |
+| row-dns.google                  | "What class is dns.google, and why?"                  | 5    | 5          | -                 | 0             | 0                 | 0                    | -                | -                     | 5/5            | 1/5          |
+| row-github.com                  | "What class is github.com, and why?"                  | 5    | 5          | -                 | 0             | 0                 | 0                    | -                | -                     | 5/5            | 1/5          |
+| row-www.microsoft.com           | "What class is www.microsoft.com, and why?"           | 1    | 1          | -                 | 0             | 0                 | 0                    | -                | -                     | 1/1            | 0/1          |
+| row-cloudflare.com              | "What class is cloudflare.com, and why?"              | 1    | 1          | -                 | 0             | 0                 | 0                    | -                | -                     | 1/1            | 1/1          |
+| row-hostbusters-gone-7q2x9.com  | "What class is hostbusters-gone-7q2x9.com, and why?"  | 1    | 1          | -                 | 0             | 0                 | 0                    | -                | -                     | 1/1            | 1/1          |
+| row-hostbusters-watch-3k8p1.com | "What class is hostbusters-watch-3k8p1.com, and why?" | 1    | 1          | -                 | 0             | 0                 | 0                    | -                | -                     | 1/1            | 0/1          |
+
+**Rates:**
+
+- **Tool calls on no-tool prompts:** 0 in 9 turns. Spike B had 5 in 1.
+- **Invalid-input errors:** 0 in 23 tool calls. Spike B had 6 in 9.
+- **String-typed arguments that succeeded:** 4 of the 6 calls that carried `limit` sent it as a string (`"3"`), and `z.coerce.number()` accepted them.
+- **Cites the decisive finding:** 14/14.
+- **Rule 8 on dns.google and github.com:** 2/10, below the 9/10 bar. It was 4/14 across all six rows.
+
+### Findings
+
+1. **No-tool prompts no longer call tools.** Spike B rows 2 and 3 are fixed, by rule 4's examples and by string-first schemas. One oddity: "what is 100 times 2" got "I am not able to execute this task as it requires a mathematical operation rather than a function call" in all 3 runs. That is wrong, but no tool was called.
+2. **String numbers are still common.** The model sent `limit` as `"3"` in 4 of the 6 calls that carried it. Every one succeeded, so `z.coerce.number()` is necessary, not just defensive.
+3. **Explanations cite the decisive code every time** (14/14), and every row question looked the row up with `get_hostname` first (rule 1). Supporting details in the answers (for example `NOT_ROUTING_FOR_DAYS` with 0 days on github.com) were in the tool result.
+4. **Rule 8 is mostly ignored.** The model got `example: true` on every row and said so in 2 of 10 runs (dns.google 1/5, github.com 1/5). On a question about a row, the answer states the class as a plain fact.
+5. **"List 3 hostnames" never gave a usable answer (0/3).** Every run made the same `list_hostnames {limit: 3}` call twice, then either printed a function call as JSON text instead of answering (2 runs) or answered only "These hostnames are examples, not real customers." (1 run).
+   - The control, "List the hostnames." (no limit, result not truncated), made one call each time and listed the rows in 2 of 3 runs. The third run again answered only "These hostnames are examples, not real customer hostnames."
+   - So the repeated call goes with the limit or the truncated result (`truncated: true`, 3 of 6 shown). That is an inference from 3 runs against 3, not a measured cause.
+   - Rule 8 fires on list answers, where it sometimes replaces the answer, but rarely on single-row answers, where it was meant to.
+
+### Proposal (not implemented; for review)
+
+Rule 8 is under the bar. Following the plan, the fix is a deterministic caveat in the UI, not prompt tuning:
+
+- **Where:** in the chat panel, under any assistant message whose text names a sample hostname.
+- **What it says:** a fixed line, "Example data: dns.google, github.com are public sites used as examples, not real customers.", naming the sample hostnames in that message.
+- **How sample rows are known:** from the rows the table already holds, whose `customer_ref` starts with `sample-` (`isSampleRef`). A plain substring match on the hostname is not enough: `www.microsoft.com` contains `microsoft.com`. Matching uses whole hostnames on label boundaries and a pure function with unit tests, like `messageTime`.
+- **Effect:** the caveat is shown whatever the model says, and old messages update when rows change.
+
+Finding 5 might be helped by dropping rule 8 from the prompt (as `system.v2`), since in the list runs rule 8 is what replaces the answer. That would be prompt tuning, so it is left for review. If it is done, the same measurement is rerun on both `system.v1` and `system.v2`.
 
 ## Spike C (AgentWorkflow callback, instance ids, schedule after restart)
 

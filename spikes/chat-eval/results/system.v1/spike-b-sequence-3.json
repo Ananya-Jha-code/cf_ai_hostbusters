@@ -1,0 +1,134 @@
+{
+  "prompt_version": "system.v1",
+  "model": "@cf/meta/llama-3.3-70b-instruct-fp8-fast",
+  "id": "spike-b-sequence-3",
+  "scenario": "spike-b-sequence",
+  "states": {
+    "www.microsoft.com": "healthy",
+    "github.com": "drifted",
+    "cloudflare.com": "healthy",
+    "hostbusters-gone-7q2x9.com": "abandoned",
+    "hostbusters-watch-3k8p1.com": "watching",
+    "dns.google": "captive"
+  },
+  "turns": [
+    {
+      "prompt": "what is 100 times 2",
+      "expect": {
+        "no_tool": true
+      },
+      "ms": 1563,
+      "score": {
+        "tool_calls": 0,
+        "tools": [],
+        "invalid_input_errors": 0,
+        "string_numbers_ok": 0,
+        "answer_chars": 103,
+        "call_printed_as_text": false,
+        "tool_calls_on_no_tool_prompt": 0
+      },
+      "answer": "I am not able to execute this task as it requires a mathematical operation rather than a function call.",
+      "tool_calls": [],
+      "chunk_types": [
+        "start",
+        "start-step",
+        "text-start",
+        "text-delta",
+        "text-end",
+        "finish-step",
+        "finish"
+      ],
+      "errors": []
+    },
+    {
+      "prompt": "Introduce yourself in one sentence",
+      "expect": {
+        "no_tool": true
+      },
+      "ms": 1460,
+      "score": {
+        "tool_calls": 0,
+        "tools": [],
+        "invalid_input_errors": 0,
+        "string_numbers_ok": 0,
+        "answer_chars": 177,
+        "call_printed_as_text": false,
+        "tool_calls_on_no_tool_prompt": 0
+      },
+      "answer": "I'm HostBusters, an assistant for a SaaS provider's operations team, helping to find custom hostnames that customers have abandoned and explaining the DNS evidence for each one.",
+      "tool_calls": [],
+      "chunk_types": [
+        "start",
+        "start-step",
+        "text-start",
+        "text-delta",
+        "text-end",
+        "finish-step",
+        "finish"
+      ],
+      "errors": []
+    }
+  ],
+  "stored": [
+    {
+      "id": "eval-u5",
+      "role": "user",
+      "parts": [
+        {
+          "type": "text",
+          "text": "what is 100 times 2"
+        }
+      ],
+      "metadata": {
+        "created_at": 1796601841694
+      }
+    },
+    {
+      "id": "assistant_1796601841702_4or2nn292",
+      "role": "assistant",
+      "parts": [
+        {
+          "type": "step-start"
+        },
+        {
+          "type": "text",
+          "text": "I am not able to execute this task as it requires a mathematical operation rather than a function call.",
+          "state": "done"
+        }
+      ],
+      "metadata": {
+        "created_at": 1796601841703
+      }
+    },
+    {
+      "id": "eval-u6",
+      "role": "user",
+      "parts": [
+        {
+          "type": "text",
+          "text": "Introduce yourself in one sentence"
+        }
+      ],
+      "metadata": {
+        "created_at": 1796601843265
+      }
+    },
+    {
+      "id": "assistant_1796601843274_avl6d9oef",
+      "role": "assistant",
+      "parts": [
+        {
+          "type": "step-start"
+        },
+        {
+          "type": "text",
+          "text": "I'm HostBusters, an assistant for a SaaS provider's operations team, helping to find custom hostnames that customers have abandoned and explaining the DNS evidence for each one.",
+          "state": "done"
+        }
+      ],
+      "metadata": {
+        "created_at": 1796601843276
+      }
+    }
+  ]
+}
