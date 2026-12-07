@@ -1,9 +1,12 @@
-// The answer guard: an assistant answer that is only a tool call written
-// out as JSON is shown as a fixed message instead (spike B rerun). Pure.
+// The answer guards (spike B rerun). An assistant answer that is only a
+// tool call written out as JSON, or a turn that ended with no answer text,
+// is shown with a fixed message. Pure.
 import { describe, expect, it } from "vitest";
 import {
   TOOL_CALL_ANSWER_MESSAGE,
-  isToolCallAnswer
+  UNFINISHED_ANSWER_MESSAGE,
+  isToolCallAnswer,
+  isUnfinishedAnswer
 } from "../src/ui/answer-guard";
 
 describe("isToolCallAnswer", () => {
@@ -54,4 +57,34 @@ describe("isToolCallAnswer", () => {
 it("the fixed message is short and says to ask again", () => {
   expect(TOOL_CALL_ANSWER_MESSAGE.length).toBeLessThan(120);
   expect(TOOL_CALL_ANSWER_MESSAGE).toMatch(/ask again/i);
+});
+
+describe("isUnfinishedAnswer", () => {
+  const tool = { type: "tool-list_hostnames", state: "output-available" };
+  it.each([
+    ["no parts", []],
+    ["only tool calls (the step limit)", [{ type: "step-start" }, tool, tool]],
+    ["only empty text", [tool, { type: "text", text: "" }]],
+    ["only blank text", [{ type: "text", text: " \n " }]]
+  ])("%s: unfinished", (_label, parts) => {
+    expect(isUnfinishedAnswer(parts)).toBe(true);
+  });
+
+  it.each([
+    ["an answer", [{ type: "text", text: "dns.google is captive." }]],
+    ["tools then an answer", [tool, { type: "text", text: "6 hostnames." }]],
+    // The answer guard shows its own message for these.
+    [
+      "a written-out call",
+      [{ type: "text", text: '{"name": "x", "parameters": {}}' }]
+    ]
+  ])("%s: finished", (_label, parts) => {
+    expect(isUnfinishedAnswer(parts)).toBe(false);
+  });
+
+  it("the fixed message", () => {
+    expect(UNFINISHED_ANSWER_MESSAGE).toBe(
+      "This answer didn't finish; please ask again."
+    );
+  });
 });

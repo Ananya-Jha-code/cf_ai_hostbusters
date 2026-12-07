@@ -26,7 +26,12 @@ import {
   XCircleIcon
 } from "@phosphor-icons/react";
 import { CHAT_MESSAGE_MAX_CHARS } from "../config/limits";
-import { TOOL_CALL_ANSWER_MESSAGE, isToolCallAnswer } from "./answer-guard";
+import {
+  TOOL_CALL_ANSWER_MESSAGE,
+  UNFINISHED_ANSWER_MESSAGE,
+  isToolCallAnswer,
+  isUnfinishedAnswer
+} from "./answer-guard";
 import { messageTime } from "./format";
 import { sampleCaveat, sampleHostnamesIn } from "./sample-caveat";
 import { SafeMarkdown } from "./safe-markdown";
@@ -341,6 +346,17 @@ export function ChatPanel({
 
                   return null;
                 })}
+                {/* A finished turn with no answer text, e.g. one that hit
+                    the step limit (src/ui/answer-guard.ts). */}
+                {message.role === "assistant" &&
+                  !(isLastAssistant && isStreaming) &&
+                  isUnfinishedAnswer(message.parts) && (
+                    <div className="flex justify-start">
+                      <div className="max-w-[85%] rounded-2xl rounded-bl-md bg-kumo-base px-3 py-2 text-sm text-kumo-subtle italic">
+                        {UNFINISHED_ANSWER_MESSAGE}
+                      </div>
+                    </div>
+                  )}
                 <SampleCaveat
                   message={message}
                   sampleHostnames={sampleHostnames}

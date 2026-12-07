@@ -7,7 +7,10 @@
 // also read by hand (README).
 import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
-import { isToolCallAnswer } from "../../src/ui/answer-guard.ts";
+import {
+  isToolCallAnswer,
+  isUnfinishedAnswer
+} from "../../src/ui/answer-guard.ts";
 
 const ROOT = path.join("spikes", "chat-eval", "results");
 
@@ -62,7 +65,10 @@ function summarize(version) {
         printed: count("call_printed_as_text"),
         // From the answer text, so older transcripts are counted too.
         guarded: turns.filter((t) => isToolCallAnswer(t.answer)).length,
-        empty: turns.filter((t) => t.answer.trim() === "").length,
+        // The UI shows "This answer didn't finish; please ask again."
+        unfinished: turns.filter((t) =>
+          isUnfinishedAnswer([{ type: "text", text: t.answer }])
+        ).length,
         expected_tool: e.tool
           ? rate(count("expected_tool_ok"), turns.length)
           : "-",
@@ -93,7 +99,7 @@ function summarize(version) {
     "String numbers OK",
     "Call printed as text",
     "Guard replaced",
-    "Empty answer",
+    "Unfinished (fixed line)",
     "Expected tool OK",
     "Answer lists the rows",
     "Cites decisive",
@@ -106,7 +112,7 @@ function summarize(version) {
     `| ${head.map(() => "---").join(" | ")} |`,
     ...rows.map(
       (r) =>
-        `| ${r.scenario} | "${r.prompt}" | ${r.runs} | ${r.tool_calls} | ${r.no_tool} | ${r.invalid} | ${r.string_ok} | ${r.printed} | ${r.guarded} | ${r.empty} | ${r.expected_tool} | ${r.lists_rows} | ${r.decisive} | ${r.example} |`
+        `| ${r.scenario} | "${r.prompt}" | ${r.runs} | ${r.tool_calls} | ${r.no_tool} | ${r.invalid} | ${r.string_ok} | ${r.printed} | ${r.guarded} | ${r.unfinished} | ${r.expected_tool} | ${r.lists_rows} | ${r.decisive} | ${r.example} |`
     ),
     "",
     ...(rule8.d > 0

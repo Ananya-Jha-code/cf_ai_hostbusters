@@ -37,3 +37,20 @@ export function isToolCallAnswer(text: string): boolean {
   const args = value.parameters ?? value.arguments;
   return isRecord(args);
 }
+
+export const UNFINISHED_ANSWER_MESSAGE =
+  "This answer didn't finish; please ask again.";
+
+/**
+ * Whether a finished assistant message has no answer text: in the spike B
+ * rerun on system.v2, every "List 3 hostnames." turn ended on the step
+ * limit with tool calls only. The panel shows UNFINISHED_ANSWER_MESSAGE.
+ */
+export function isUnfinishedAnswer(
+  parts: readonly { type: string; text?: string }[]
+): boolean {
+  return !parts.some(
+    (p) =>
+      p.type === "text" && typeof p.text === "string" && p.text.trim() !== ""
+  );
+}
