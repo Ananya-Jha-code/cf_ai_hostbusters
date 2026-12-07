@@ -75,6 +75,15 @@ export const DEMO_GRACE_MS = 60 * SECOND;
 
 // §15: the chat model (Workers AI, function calling, 24,000-token context).
 export const CHAT_MODEL_ID = "@cf/meta/llama-3.3-70b-instruct-fp8-fast";
+/**
+ * Workers AI pricing for the chat model, in neurons per million tokens.
+ * The Workers Free plan allows 10,000 neurons a day for all Workers AI
+ * use, reset at 00:00 UTC.
+ */
+export const CHAT_MODEL_NEURONS_PER_M = {
+  input: 26_668,
+  output: 204_805
+} as const;
 /** One user message, in characters (about 500 tokens). */
 export const CHAT_MESSAGE_MAX_CHARS = 2000;
 /** Message and request ids from the browser. */
