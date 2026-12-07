@@ -22,8 +22,15 @@ export interface AgentSweep {
   flipped: number;
 }
 
+/** The global chat budget as last seen (Workers Free plan), for the UI's note. */
+export interface AgentChatBudget {
+  exhausted: boolean;
+  resets_at: number;
+}
+
 export interface AgentState {
   change: number;
+  chat_budget: AgentChatBudget | null;
   /** Rows in each state, released included. */
   counts: Record<State, number>;
   total: number;
@@ -41,13 +48,15 @@ export const INITIAL_AGENT_STATE: AgentState = {
   change: 0,
   total: 0,
   counts: zeroCounts(),
-  sweep: null
+  sweep: null,
+  chat_budget: null
 };
 
 export function buildAgentState(
   rows: readonly { state: string; n: number }[],
   sweep: SweepView | null,
-  previousChange: number
+  previousChange: number,
+  chatBudget: AgentChatBudget | null = null
 ): AgentState {
   const counts = zeroCounts();
   let total = 0;
@@ -57,6 +66,7 @@ export function buildAgentState(
   }
   return {
     change: previousChange + 1,
+    chat_budget: chatBudget,
     total,
     counts,
     sweep:

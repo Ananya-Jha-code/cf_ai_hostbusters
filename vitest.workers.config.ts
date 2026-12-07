@@ -20,7 +20,8 @@ export default defineConfig({
         // A fixed test value; never read from .dev.vars.
         bindings: {
           COOKIE_SECRET: "test-cookie-secret-0123456789abcdef0123456789",
-          AI_KILL_SWITCH: "false"
+          AI_KILL_SWITCH: "false",
+          CHAT_DAILY_NEURON_BUDGET: "8000"
         },
         // §17: the same limits as wrangler.jsonc.
         ratelimits: {
@@ -34,7 +35,8 @@ export default defineConfig({
           }
         },
         durableObjects: {
-          SweepAgent: { className: "SweepAgent", useSQLite: true }
+          SweepAgent: { className: "SweepAgent", useSQLite: true },
+          NEURON_BUDGET: { className: "NeuronBudget", useSQLite: true }
         },
         workflows: {
           CHECK_WORKFLOW: {

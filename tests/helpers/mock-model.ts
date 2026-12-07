@@ -13,7 +13,8 @@ export type ScriptStep =
   | { text: string }
   | { tool: string; input: Record<string, unknown> | string };
 
-const usage = {
+/** What every scripted call reports: 10 input and 5 output tokens. */
+export const MOCK_USAGE = {
   inputTokens: {
     total: 10,
     noCache: 10,
@@ -23,7 +24,22 @@ const usage = {
   outputTokens: { total: 5, text: 5, reasoning: undefined }
 };
 
-function partsFor(step: ScriptStep, n: number): StreamPart[] {
+/** A provider that reports no token counts at all. */
+const NO_USAGE = {
+  inputTokens: {
+    total: undefined,
+    noCache: undefined,
+    cacheRead: undefined,
+    cacheWrite: undefined
+  },
+  outputTokens: { total: undefined, text: undefined, reasoning: undefined }
+};
+
+function partsFor(
+  step: ScriptStep,
+  n: number,
+  usage: typeof MOCK_USAGE | typeof NO_USAGE
+): StreamPart[] {
   if ("text" in step) {
     return [
       { type: "stream-start", warnings: [] },
@@ -60,7 +76,11 @@ function partsFor(step: ScriptStep, n: number): StreamPart[] {
  * of the script it repeats the last step, so a test can show that the
  * step limit, not the script, ends the loop.
  */
-export function scriptedModel(script: ScriptStep[]): MockLanguageModelV4 {
+export function scriptedModel(
+  script: ScriptStep[],
+  options: { reportUsage?: boolean } = {}
+): MockLanguageModelV4 {
+  const usage = options.reportUsage === false ? NO_USAGE : MOCK_USAGE;
   let n = 0;
   return new MockLanguageModelV4({
     provider: "mock",
@@ -68,7 +88,9 @@ export function scriptedModel(script: ScriptStep[]): MockLanguageModelV4 {
     doStream: async () => {
       const step = script[Math.min(n, script.length - 1)];
       n += 1;
-      return { stream: convertArrayToReadableStream(partsFor(step, n)) };
+      return {
+        stream: convertArrayToReadableStream(partsFor(step, n, usage))
+      };
     }
   });
 }

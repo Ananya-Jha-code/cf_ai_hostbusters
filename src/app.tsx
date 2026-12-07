@@ -230,6 +230,7 @@ function Workspace({ api, visitorId }: { api: Api; visitorId: string }) {
             connected={connected}
             now={now}
             sampleHostnames={sampleHostnames}
+            chatBudget={agentState?.chat_budget ?? null}
           />
         </aside>
       </main>

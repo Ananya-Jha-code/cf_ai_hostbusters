@@ -84,6 +84,20 @@ export const CHAT_MODEL_NEURONS_PER_M = {
   input: 26_668,
   output: 204_805
 } as const;
+/**
+ * The global daily budget for chat, in neurons, checked before each turn
+ * (a singleton Durable Object adds up every model call). Below the Free
+ * plan's 10,000 to leave headroom: a turn that starts under the budget can
+ * still spend up to about 730 (spikes/README.md). Override with the
+ * CHAT_DAILY_NEURON_BUDGET var, 0 to 10,000.
+ */
+export const CHAT_DAILY_NEURON_BUDGET_DEFAULT = 8000;
+export const CHAT_DAILY_NEURON_BUDGET_MAX = 10_000;
+/**
+ * Charged for a model call whose usage the provider did not report, so an
+ * unreported call is never free. A typical call measured about 66 neurons.
+ */
+export const CHAT_NEURONS_PER_CALL_FALLBACK = 100;
 /** One user message, in characters (about 500 tokens). */
 export const CHAT_MESSAGE_MAX_CHARS = 2000;
 /** Message and request ids from the browser. */

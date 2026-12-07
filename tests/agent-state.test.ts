@@ -30,7 +30,8 @@ describe("buildAgentState", () => {
       change: 0,
       total: 0,
       counts: zeros,
-      sweep: null
+      sweep: null,
+      chat_budget: null
     });
   });
 
@@ -47,8 +48,14 @@ describe("buildAgentState", () => {
       change: 8,
       total: 5,
       counts: { ...zeros, abandoned: 2, healthy: 3 },
-      sweep: null
+      sweep: null,
+      chat_budget: null
     });
+  });
+
+  it("carries the chat budget the agent last saw", () => {
+    const b = { exhausted: true, resets_at: 86_400_000 };
+    expect(buildAgentState([], null, 0, b).chat_budget).toEqual(b);
   });
 
   it("the latest sweep with its status", () => {

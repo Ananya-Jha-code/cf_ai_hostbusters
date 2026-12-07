@@ -74,7 +74,15 @@ import { SYSTEM_PROMPT_V2 } from "./ai/prompts/system.v2";
 import { guardRepeats } from "./ai/repeat-guard";
 import { buildChatTools } from "./ai/tools";
 import { killSwitchOn } from "./ai/kill-switch";
-import { fixedReply, KILL_SWITCH_REPLY, turnLimitReply } from "./ai/replies";
+import {
+  BUDGET_REPLY,
+  fixedReply,
+  KILL_SWITCH_REPLY,
+  turnLimitReply
+} from "./ai/replies";
+import { NEURON_BUDGET_NAME } from "./agent/neuron-budget";
+import { stepNeurons, type BudgetStatus } from "./core/budget";
+import type { AgentChatBudget } from "./agent/state";
 import {
   CHAT_MAX_OUTPUT_TOKENS,
   CHAT_MAX_STEPS,
@@ -107,6 +115,7 @@ import type { Inventory } from "./inventory/types";
 
 export { CheckWorkflow } from "./workflows/check";
 export { ReleaseWorkflow } from "./workflows/release";
+export { NeuronBudget } from "./agent/neuron-budget";
 
 export type ReconcileReleaseResult =
   | { id: number; action: "start"; status: string; instanceId?: string }
@@ -219,6 +228,8 @@ export class SweepAgent extends AIChatAgent<Env, AgentState> {
     ctx: ConnectionContext
   ): Promise<void> {
     connection.setState({ ip: clientIp(ctx.request.headers) });
+    // The page shows the budget note before anyone asks.
+    await this.chatBudgetStatus().catch(() => undefined);
     return super.onConnect(connection, ctx);
   }
 
@@ -279,9 +290,48 @@ export class SweepAgent extends AIChatAgent<Env, AgentState> {
       buildAgentState(
         countByState(this.db),
         sweepId === null ? null : getSweep(this.db, sweepId),
-        this.state.change
+        this.state.change,
+        this.chatBudget
       )
     );
+  }
+
+  // ---- The global neuron budget (Workers Free plan).
+
+  /** The NeuronBudget instance this agent charges. Tests use their own. */
+  budgetName = NEURON_BUDGET_NAME;
+  /** The budget as last seen, pushed to the UI for its note. */
+  private chatBudget: AgentChatBudget | null = null;
+
+  private budgetStub() {
+    const ns = this.env.NEURON_BUDGET;
+    return ns.get(ns.idFromName(this.budgetName));
+  }
+
+  /** Keeps the last status, and pushes state when "exhausted" changes. */
+  private seeBudget(b: BudgetStatus): BudgetStatus {
+    const next = { exhausted: b.exhausted, resets_at: b.resetsAt };
+    const prev = this.chatBudget;
+    this.chatBudget = next;
+    if (prev?.exhausted !== next.exhausted || prev.resets_at !== next.resets_at)
+      this.syncState();
+    return b;
+  }
+
+  async chatBudgetStatus(): Promise<BudgetStatus> {
+    return this.seeBudget(await this.budgetStub().status(Date.now()));
+  }
+
+  /** One model call's neurons, from the usage the provider reported. */
+  private async chargeChat(usage: Parameters<typeof stepNeurons>[0]) {
+    try {
+      this.seeBudget(
+        await this.budgetStub().charge(stepNeurons(usage), Date.now())
+      );
+    } catch (e) {
+      // The answer still goes out; the next turn's check sees the budget.
+      console.error("neuron budget not charged", e);
+    }
   }
 
   // ---- REST API v1 (DESIGN §11). The Worker's only way in for REST.
@@ -814,6 +864,9 @@ export class SweepAgent extends AIChatAgent<Env, AgentState> {
   async onChatMessage(_onFinish: unknown, options?: OnChatMessageOptions) {
     if (killSwitchOn(this.env.AI_KILL_SWITCH))
       return fixedReply(KILL_SWITCH_REPLY, Date.now());
+    // The global daily budget: no model call, no turn counted.
+    if ((await this.chatBudgetStatus()).exhausted)
+      return fixedReply(BUDGET_REPLY, Date.now());
     const turn = consumeChatTurn(this.db, Date.now());
     if (!turn.allowed)
       return fixedReply(turnLimitReply(turn.retryAfterMs), Date.now());
@@ -835,6 +888,10 @@ export class SweepAgent extends AIChatAgent<Env, AgentState> {
       ),
       // §15: a malformed or unknown tool call is a step too.
       stopWhen: isStepCount(CHAT_MAX_STEPS),
+      // Each model call is charged to the global budget as it finishes.
+      onStepFinish: async ({ usage }) => {
+        await this.chargeChat(usage);
+      },
       abortSignal: options?.abortSignal
     });
 

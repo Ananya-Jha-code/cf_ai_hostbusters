@@ -32,6 +32,10 @@ Tests never read `.dev.vars`. The Workers test config (`vitest.workers.config.ts
 
 `wrangler.jsonc` declares two Workers Rate Limiting bindings (DESIGN §17): `API_RATE_LIMITER` (namespace `1001`, 120 requests per 60 s per IP on `/api/*`) and `CHAT_RATE_LIMITER` (namespace `1002`, 10 chat turns per 60 s per IP). A `namespace_id` must be unique in the Cloudflare account; if the account already uses `1001` or `1002` for something else, change both here and in `vitest.workers.config.ts`. Without the `API_RATE_LIMITER` binding every `/api/*` request is 500 `server-misconfigured`; without `CHAT_RATE_LIMITER` every chat turn is refused. Both are logged with the binding's name. Rate limiting bindings need Wrangler 4.36.0 or later (the project pins `^4.168.0`). They do not show in the dashboard; refusals are visible in Workers Logs as 429 responses.
 
+## The daily AI budget
+
+The Workers Free plan allows 10,000 neurons a day for all Workers AI use, reset at 00:00 UTC. Chat stops itself at `CHAT_DAILY_NEURON_BUDGET` (a var in `wrangler.jsonc`, default 8,000; a whole number from 0 to 10,000, anything else means 8,000), counted by the `NeuronBudget` Durable Object (migration tag `v2`). Over it, chat answers with a fixed note and the table, sweeps and approvals keep working; the count starts again at 00:00 UTC. Set it to `0` to stop chat without turning on `AI_KILL_SWITCH`. Other Workers AI use on the same account (for example the eval script or e2e chat runs) is not counted by the deployed budget; keep it within the 2,000 of headroom or run it after the deployment's chat has quieted down.
+
 ## Before the public link is shared
 
 - Per-IP rate limits: built (see above).
