@@ -390,7 +390,10 @@ describe("no-ops", () => {
 describe("updates and events", () => {
   it("creating a row", () => {
     expect(
-      transition(null, "unknown", "model", null, { now: NOW, reason: "import" })
+      transition(null, "unknown", "model", null, {
+        now: NOW,
+        reason: "import"
+      })
     ).toEqual({
       ok: true,
       noop: false,
@@ -463,6 +466,22 @@ describe("updates and events", () => {
     rejected(run("approved", "captive", "user", {}, row));
   });
 
+  it("a PATCH of customer status cancels like the user's cancel, citing the latest check", () => {
+    expect(
+      run("approved", APPROVED_FROM, "user", {
+        reason: "customer-status-changed"
+      })
+    ).toMatchObject({
+      ok: true,
+      update: { state: APPROVED_FROM, approvedFrom: null, releaseAfter: null },
+      event: {
+        actor: "user",
+        reason: "customer-status-changed",
+        checkId: CHECK_ID
+      }
+    });
+  });
+
   it("automatic cancel clears the approval", () => {
     expect(run("approved", "healthy", "system")).toMatchObject({
       update: { state: "healthy", approvedFrom: null, releaseAfter: null }
@@ -509,6 +528,52 @@ describe("updates and events", () => {
     expect(run("kept", "unknown", "schedule")).toMatchObject({
       update: { state: "unknown", keptUntil: null }
     });
+  });
+});
+
+describe("release-failed-repeatedly: the system cancels after failed attempts", () => {
+  const reason = "release-failed-repeatedly";
+
+  it("approved -> approved_from: a real change, not the in-grace no-op", () => {
+    // checkId present: the "still releasable" no-op rule also matches this
+    // (from, to, actor), so the reason must pick the cancel.
+    expect(run("approved", APPROVED_FROM, "system", { reason })).toMatchObject({
+      ok: true,
+      noop: false,
+      update: {
+        state: APPROVED_FROM,
+        version: 8,
+        approvedFrom: null,
+        releaseAfter: null
+      },
+      event: { actor: "system", reason, fromState: "approved" }
+    });
+  });
+
+  it("needs no check id: it follows failed releases, not a check", () => {
+    expect(
+      run("approved", APPROVED_FROM, "system", { reason, checkId: undefined })
+    ).toMatchObject({ ok: true, noop: false, event: { checkId: null } });
+  });
+
+  it("the target must be exactly approved_from", () => {
+    rejected(
+      run("approved", "captive", "system", { reason, checkId: undefined })
+    );
+  });
+
+  it("another reason with no check id is rejected", () => {
+    rejected(
+      run("approved", APPROVED_FROM, "system", {
+        reason: "adapter-failed",
+        checkId: undefined
+      })
+    );
+  });
+
+  it("not by the schedule or model actors", () => {
+    rejected(run("approved", APPROVED_FROM, "schedule", { reason }));
+    rejected(run("approved", APPROVED_FROM, "model", { reason }));
   });
 });
 

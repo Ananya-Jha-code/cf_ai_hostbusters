@@ -55,8 +55,17 @@ export const RECONCILE_DELAY_MS = 6 * MINUTE;
 /** The daily full sweep (every 24 hours), as a cron in UTC. */
 export const DAILY_SWEEP_CRON = "0 4 * * *";
 export const RELEASING_STUCK_AFTER_MS = 10 * MINUTE;
-/** More than this share of a sweep moving from routing to not routing halts it. */
+/**
+ * A sweep halts when at least CIRCUIT_BREAKER_MIN_ROWS rows, and at least
+ * this share of the sweep, went from routing to us to not (yes to no).
+ */
 export const CIRCUIT_BREAKER_RATIO = 0.3;
+/** So a small sweep (the 6-row sample) does not halt on two changes. */
+export const CIRCUIT_BREAKER_MIN_ROWS = 5;
+/** §7: failed release attempts in a row before the approval is cancelled. */
+export const RELEASE_MAX_FAILED_ATTEMPTS = 5;
+/** §7: Keep sets a review date this many whole days ahead. */
+export const KEEP_DAYS = { min: 1, max: 365 } as const;
 
 // §14: grace periods, in days, as allowed in settings.
 export const GRACE_DAYS_ABANDONED = { min: 1, max: 30, default: 7 } as const;

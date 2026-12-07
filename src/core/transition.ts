@@ -138,6 +138,15 @@ export const TRANSITIONS: readonly Rule[] = [
     requires: ["checkId"]
   },
   {
+    // Before the in-grace no-op below, which matches the same
+    // (from, to, actor): the fixed reason picks this one.
+    name: "release failed repeatedly",
+    from: ["approved"],
+    to: "approvedFrom",
+    actors: ["system"],
+    reason: "release-failed-repeatedly"
+  },
+  {
     name: "re-check in grace: still releasable",
     from: ["approved"],
     to: RELEASABLE,
