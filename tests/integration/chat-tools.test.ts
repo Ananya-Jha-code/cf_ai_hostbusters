@@ -150,6 +150,34 @@ describe("read tools", () => {
     expect(result.output.value).not.toHaveProperty("truncated");
   });
 
+  it("an exact repeat in the same turn gets the repeat error", async () => {
+    // Spike B rerun: "List 3 hostnames." repeated this call to the step limit.
+    const { model } = await chatWith([
+      { tool: "list_hostnames", input: { limit: 2 } },
+      { tool: "list_hostnames", input: { limit: "2" } },
+      { text: "done" }
+    ]);
+    const [first, repeat] = toolResultsIn(model, 2);
+    expect(first.output.value).toMatchObject({ total: 3, shown: 2 });
+    expect(repeat.output.value).toEqual({
+      error: "repeat",
+      detail: "You already have this result; answer from it."
+    });
+  });
+
+  it("the next turn may make the same call again", async () => {
+    const { c, model } = await chatWith([
+      { tool: "list_hostnames", input: { limit: 2 } },
+      { text: "first" },
+      { tool: "list_hostnames", input: { limit: 2 } },
+      { text: "second" }
+    ]);
+    c.send(chatRequest("r2", [userMessage("again")]));
+    await c.response("r2");
+    const [again] = toolResultsIn(model, 3);
+    expect(again.output.value).toMatchObject({ total: 3, shown: 2 });
+  });
+
   it("list_hostnames filters by state", async () => {
     const { model } = await chatWith([
       { tool: "list_hostnames", input: { state: "abandoned" } },
