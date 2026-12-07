@@ -76,6 +76,13 @@ export function noteRoutingFlipWithin(
   hostnameId: number,
   now: number
 ): boolean {
+  const sweep = db.exec<{ finished_at: number | null; total: number }>(
+    "SELECT finished_at, total FROM sweeps WHERE id = ?",
+    sweepId
+  )[0];
+  // A closed sweep (finished, halted, or closed by a settings change) is
+  // left as it closed: a late check from one of its runs changes nothing.
+  if (sweep === undefined || sweep.finished_at !== null) return false;
   const marked = db.exec(
     `UPDATE sweep_items SET flipped = 1
       WHERE sweep_id = ? AND hostname_id = ? AND flipped = 0 RETURNING hostname_id`,
@@ -83,12 +90,6 @@ export function noteRoutingFlipWithin(
     hostnameId
   );
   if (marked.length === 0) return false;
-  const sweep = db.exec<{ finished_at: number | null; total: number }>(
-    "SELECT finished_at, total FROM sweeps WHERE id = ?",
-    sweepId
-  )[0];
-  // A closed sweep (finished, halted, or closed by a settings change) does not halt.
-  if (sweep === undefined || sweep.finished_at !== null) return false;
   const flipped = flippedCount(db, sweepId);
   if (!breakerTripped(flipped, sweep.total)) return false;
 

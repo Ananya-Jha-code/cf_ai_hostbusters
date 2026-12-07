@@ -15,6 +15,7 @@ import {
   bumpGeneration,
   getHostname,
   getLiveHostname,
+  listChecks,
   putSettings
 } from "../../src/agent/repo";
 import {
@@ -26,6 +27,7 @@ import {
   markItemRequested,
   refreshSweep
 } from "../../src/agent/sweeps";
+import { checkInstanceId } from "../../src/core/check-plan";
 import type { DnsEvidence } from "../../src/core/routes";
 import type { SweepAgent } from "../../src/server";
 
@@ -399,6 +401,68 @@ describe("end to end through CheckWorkflow", () => {
       return Response.json({ ...base, Status: 0 });
     });
   }
+
+  it("a CheckWorkflow for an item the halt skipped finishes afterwards: check stored, sweep unchanged", async () => {
+    mockDohNotRouting();
+    const name = "br-late";
+    const { sweepId, lateId, gen, before } = await inAgent(name, (_a, db) => {
+      const ids = setup(db, 12);
+      const sweepId = newSweep(db);
+      // Item 5 is in flight: its generation is requested, its run not started.
+      const lateId = ids[5];
+      const gen = bumpGeneration(db, lateId, 0, T0)!;
+      markItemRequested(db, sweepId, lateId, gen);
+      for (const [i, id] of ids.slice(0, 5).entries())
+        record(db, sweepId, id, NXDOMAIN, T0 + i + 1);
+      expect(haltedSweepId(db)).toBe(sweepId);
+      const item = listSweepItems(db, sweepId).find(
+        (i) => i.hostnameId === lateId
+      )!;
+      expect(item.outcome).toBe("skipped");
+      return { sweepId, lateId, gen, before: getSweep(db, sweepId)! };
+    });
+
+    // The run that was in flight now finishes; its check is a yes -> no flip.
+    const instanceId = checkInstanceId(name, lateId, gen);
+    await inAgent(name, (agent) =>
+      agent.runWorkflow(
+        "CHECK_WORKFLOW",
+        { hostnameId: lateId, generation: gen, sweepId },
+        { id: instanceId }
+      )
+    );
+    await vi.waitFor(
+      async () => {
+        const status = await (
+          await env.CHECK_WORKFLOW.get(instanceId)
+        ).status();
+        expect(status.status).toBe("complete");
+      },
+      { timeout: 20_000, interval: 100 }
+    );
+
+    await inAgent(name, (_a, db) => {
+      // Stored normally, and the row changed class as usual.
+      const checks = listChecks(db, lateId);
+      expect(checks).toHaveLength(1);
+      expect(checks[0]).toMatchObject({
+        generation: gen,
+        sweepId,
+        routesToUs: "no"
+      });
+      expect(getHostname(db, lateId)!.state).toBe("drifted");
+      // The sweep stays closed and its counts and ETag do not change.
+      const after = getSweep(db, sweepId)!;
+      expect(after).toEqual(before);
+      expect(
+        listSweepItems(db, sweepId).find((i) => i.hostnameId === lateId)
+      ).toMatchObject({ outcome: "skipped" });
+      // No second breaker-tripped event.
+      expect(listSweepEvents(db, sweepId).map((e) => e.kind)).toEqual([
+        "breaker-tripped"
+      ]);
+    });
+  });
 
   it("a sweep where every row stops routing halts and leaves rows unchecked", async () => {
     mockDohNotRouting();
