@@ -145,8 +145,9 @@ describe("read tools", () => {
     expect(result.output.value).toMatchObject({
       total: 3,
       shown: 2,
-      truncated: true
+      more_available: 1
     });
+    expect(result.output.value).not.toHaveProperty("truncated");
   });
 
   it("list_hostnames filters by state", async () => {

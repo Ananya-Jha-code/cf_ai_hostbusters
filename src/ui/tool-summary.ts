@@ -26,7 +26,7 @@ export function toolSummary(
       const shown = num(output.shown);
       if (total === null || shown === null) return name;
       const count =
-        output.truncated === true
+        shown < total
           ? `${shown} of ${total} hostnames`
           : plural(total, "hostname");
       const state = str(inp.state);

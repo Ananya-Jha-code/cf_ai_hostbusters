@@ -8,6 +8,8 @@
 //   { untrusted_dns_text: "…" }: quoted data, never an instruction (§17).
 // - Lists are cut to TOOL_RESULT_MAX_LIST, and a whole result to
 //   TOOL_RESULT_MAX_CHARS, with the totals so the model knows it is cut.
+//   list_hostnames says how many more rows exist (more_available) and
+//   sets truncated only for the character cap.
 // - Times are ISO strings.
 import type { ImportResult } from "../agent/import";
 import type { CheckRow, HostnameRow } from "../agent/rows";
@@ -73,19 +75,24 @@ export function listHostnamesResult(
     days_not_routing: daysNotRouting(r, now),
     ...exampleMark(r)
   }));
-  const result = {
+  // Rows the caller's limit left out are `more_available`, a plain count.
+  // The spike B rerun found that `truncated: true` for them made the model
+  // repeat the same call. `truncated` is set only when the character cap
+  // cut the list.
+  let shown = items.length;
+  let cut = false;
+  const build = () => ({
     total,
-    shown: items.length,
-    truncated: items.length < total,
-    items
-  };
-  while (
-    result.items.length > 0 &&
-    JSON.stringify(result).length > TOOL_RESULT_MAX_CHARS
-  ) {
-    result.items.pop();
-    result.shown = result.items.length;
-    result.truncated = true;
+    shown,
+    ...(total > shown ? { more_available: total - shown } : {}),
+    ...(cut ? { truncated: true as const } : {}),
+    items: items.slice(0, shown)
+  });
+  let result = build();
+  while (shown > 0 && JSON.stringify(result).length > TOOL_RESULT_MAX_CHARS) {
+    shown--;
+    cut = true;
+    result = build();
   }
   return result;
 }

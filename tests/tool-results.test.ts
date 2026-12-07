@@ -127,7 +127,6 @@ describe("list_hostnames result", () => {
     expect(r).toEqual({
       total: 2,
       shown: 2,
-      truncated: false,
       items: [
         {
           hostname: "shop.example.com",
@@ -145,13 +144,12 @@ describe("list_hostnames result", () => {
     });
   });
 
-  it("says when there are more rows than shown", () => {
-    const rows = [row()];
-    expect(listHostnamesResult(rows, 40, NOW)).toMatchObject({
-      total: 40,
-      shown: 1,
-      truncated: true
-    });
+  it("rows left out by the caller's limit are more_available, not truncated", () => {
+    // Spike B rerun: with truncated: true after "List 3 hostnames." the
+    // model called list_hostnames again with the same input, every run.
+    const r = listHostnamesResult([row()], 40, NOW);
+    expect(r).toMatchObject({ total: 40, shown: 1, more_available: 39 });
+    expect(r).not.toHaveProperty("truncated");
   });
 
   it(`stays within ${TOOL_RESULT_MAX_CHARS} characters, dropping rows from the end`, () => {
@@ -160,8 +158,10 @@ describe("list_hostnames result", () => {
     );
     const r = listHostnamesResult(rows, 200, NOW);
     expect(size(r)).toBeLessThanOrEqual(TOOL_RESULT_MAX_CHARS);
+    // Only the character cap sets truncated.
     expect(r.truncated).toBe(true);
     expect(r.shown).toBe(r.items.length);
+    expect(r.more_available).toBe(200 - r.items.length);
     expect(r.items[0].hostname).toBe(rows[0].hostname);
   });
 });

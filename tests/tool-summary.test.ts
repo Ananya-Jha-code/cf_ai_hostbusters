@@ -7,23 +7,24 @@ import { toolSummary } from "../src/ui/tool-summary";
 
 describe("toolSummary", () => {
   it.each([
-    [
-      "list_hostnames",
-      {},
-      { total: 6, shown: 6, truncated: false, items: [] },
-      "6 hostnames"
-    ],
+    ["list_hostnames", {}, { total: 6, shown: 6, items: [] }, "6 hostnames"],
     [
       "list_hostnames",
       { state: "abandoned" },
-      { total: 1, shown: 1, truncated: false, items: [] },
+      { total: 1, shown: 1, items: [] },
       "abandoned: 1 hostname"
     ],
     [
       "list_hostnames",
       {},
-      { total: 40, shown: 25, truncated: true, items: [] },
+      { total: 40, shown: 25, more_available: 15, items: [] },
       "25 of 40 hostnames"
+    ],
+    [
+      "list_hostnames",
+      {},
+      { total: 40, shown: 20, more_available: 20, truncated: true, items: [] },
+      "20 of 40 hostnames"
     ],
     [
       "get_hostname",
