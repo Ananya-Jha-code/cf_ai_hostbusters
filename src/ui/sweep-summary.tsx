@@ -1,8 +1,9 @@
 // Counts by class and the latest sweep, from the agent state the server
-// pushes (DESIGN §11), and the Start sweep button (POST /sweeps).
+// pushes (DESIGN §11), and the Start sweep button (POST /sweeps). A sweep
+// halted by the circuit breaker (§14) shows a banner with Acknowledge.
 import { useState } from "react";
 import { Button, Surface, Text } from "@cloudflare/kumo";
-import { ArrowsClockwiseIcon } from "@phosphor-icons/react";
+import { ArrowsClockwiseIcon, WarningIcon } from "@phosphor-icons/react";
 import type { AgentState } from "../agent/state";
 import type { State } from "../core/transition";
 import type { Api } from "./api";
@@ -28,6 +29,21 @@ export function SweepSummary({
   const [message, setMessage] = useState<string | null>(null);
   const [starting, setStarting] = useState(false);
   const running = state?.sweep?.status === "running";
+  const halted = state?.sweep?.status === "halted" ? state.sweep : null;
+
+  // The ETag comes from GET /sweeps/{id}, so the acknowledgement is of
+  // the halt as it is now (412 otherwise).
+  const acknowledge = async (sweepId: number) => {
+    setMessage(null);
+    try {
+      const s = await api.getSweep(sweepId);
+      if (s.etag === null) throw new Error("The sweep has no ETag.");
+      await api.acknowledgeSweep(sweepId, s.etag);
+      setMessage("Acknowledged. Approvals and releases continue.");
+    } catch (e) {
+      setMessage(e instanceof Error ? e.message : "Not acknowledged.");
+    }
+  };
 
   const start = async () => {
     setStarting(true);
@@ -60,12 +76,39 @@ export function SweepSummary({
           variant="primary"
           size="sm"
           icon={<ArrowsClockwiseIcon size={14} />}
-          disabled={running || starting}
+          disabled={running || starting || halted !== null}
           onClick={start}
         >
           {running ? "Sweeping..." : "Start sweep"}
         </Button>
       </div>
+      {halted !== null && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-start justify-between gap-3 rounded-lg border border-kumo-danger/40 bg-kumo-danger/10 px-3 py-2"
+        >
+          <div className="flex items-start gap-2">
+            <WarningIcon
+              size={16}
+              className="mt-0.5 shrink-0 text-kumo-danger"
+            />
+            <Text size="xs">
+              Sweep {halted.id} was halted: {halted.flipped} of {halted.total}{" "}
+              hostnames stopped routing to you at once, which more often means a
+              wrong CNAME target or a resolver problem than real departures.
+              Approvals and releases are paused. Check the settings, then
+              acknowledge.
+            </Text>
+          </div>
+          <Button
+            variant="secondary"
+            size="sm"
+            onClick={() => acknowledge(halted.id)}
+          >
+            Acknowledge
+          </Button>
+        </div>
+      )}
       <div className="flex flex-wrap gap-2">
         {SHOWN.map((s) => (
           <span

@@ -150,9 +150,26 @@ export function createApi({ fetch, onUnauthorized }: ApiDeps) {
         "POST",
         `/hostnames/${id}/check`
       ),
+    approveRelease: (id: number, etag: string) =>
+      request<HostnameView>("PUT", `/hostnames/${id}/release-approval`, {
+        ifMatch: etag
+      }),
+    cancelRelease: (id: number, etag: string) =>
+      request<HostnameView>("DELETE", `/hostnames/${id}/release-approval`, {
+        ifMatch: etag
+      }),
+    keep: (id: number, etag: string, days: number) =>
+      request<HostnameView>("PUT", `/hostnames/${id}/keep`, {
+        body: { days },
+        ifMatch: etag
+      }),
     startSweep: () =>
       request<{ sweep_id: number; total: number }>("POST", "/sweeps"),
-    getSweep: (id: number) => request<SweepApiView>("GET", `/sweeps/${id}`)
+    getSweep: (id: number) => request<SweepApiView>("GET", `/sweeps/${id}`),
+    acknowledgeSweep: (id: number, etag: string) =>
+      request<SweepApiView>("POST", `/sweeps/${id}/acknowledge`, {
+        ifMatch: etag
+      })
   };
 }
 

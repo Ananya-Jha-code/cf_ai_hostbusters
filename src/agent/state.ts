@@ -18,6 +18,8 @@ export interface AgentSweep {
   pending: number;
   by_class: SweepView["byClass"];
   halted_reason: string | null;
+  /** §14: rows whose routing went from yes to no in this sweep. */
+  flipped: number;
 }
 
 export interface AgentState {
@@ -76,7 +78,8 @@ export function buildAgentState(
             in_flight: sweep.inFlight,
             pending: sweep.pending,
             by_class: sweep.byClass,
-            halted_reason: sweep.haltedReason
+            halted_reason: sweep.haltedReason,
+            flipped: sweep.flipped
           }
   };
 }

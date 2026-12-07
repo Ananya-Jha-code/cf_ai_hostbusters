@@ -91,7 +91,8 @@ describe("sweepLine", () => {
     in_flight: 3,
     pending: 1,
     by_class: {} as AgentSweep["by_class"],
-    halted_reason: null
+    halted_reason: null,
+    flipped: 0
   };
   it.each([
     [null, "No sweep yet"],

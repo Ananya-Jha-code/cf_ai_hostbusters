@@ -240,6 +240,7 @@ function Workspace({ api, visitorId }: { api: Api; visitorId: string }) {
           id={selected}
           change={agentState?.change}
           now={now}
+          halted={agentState?.sweep?.status === "halted"}
           onClose={closeDrawer}
         />
       )}

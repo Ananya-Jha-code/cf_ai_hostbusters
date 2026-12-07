@@ -62,7 +62,8 @@ describe("buildAgentState", () => {
       in_flight: 2,
       pending: 1,
       by_class: { healthy: 1 },
-      halted_reason: null
+      halted_reason: null,
+      flipped: 0
     });
     expect(
       buildAgentState([], { ...sweep, finishedAt: 2000 }, 0).sweep?.status
