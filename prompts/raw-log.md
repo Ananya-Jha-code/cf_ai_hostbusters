@@ -1165,3 +1165,38 @@ Commit each part, including prompts/raw-log.md, and stop.
 Log one line per chat turn: model calls, input/output tokens as
 reported (or "missing"), neurons charged, budget used so far. No message
 content. Commit and stop.
+
+### 2026-12-07T04:37:29.031Z (session 1be0e0cd)
+
+<ide_selection>The user selected the lines 10 to 10 from c:\Projects\Personal\cf\cf_ai_hostbusters\env.d.ts:
+COOKIE
+
+This may or may not be related to the current task.</ide_selection>
+
+
+<pasted_content id="0656">
+The app is deployed at https://cf-ai-hostbusters.ananyajha.workers.dev
+and a manual smoke test passed. Workers AI quota is spent until 00:00 UTC,
+so nothing tonight may call the model.
+
+D1. Run the e2e suite against the live URL with HB_E2E_SKIP_CHAT=1 (base
+    URL from an env var, no code forks). Fix only real failures. Commit.
+
+D2. Demo recording script: Playwright against the live URL, 1280x720,
+    deliberate pauses. Flow: load sample → sweep → drifted github.com has
+    no Approve → approve the abandoned row (show the "Demo timing"
+    countdown) → released, Simulated, timeline → then one chat question,
+    "Why is github.com drifted?". The chat part must be skippable with
+    HB_DEMO_SKIP_CHAT=1. Run it tonight with the chat skipped and save
+    docs/demo/hostbusters-demo.mp4 and docs/demo/hostbusters.gif (under
+    10 MB, grace wait sped up with a caption saying so). If ffmpeg is
+    needed, add ffmpeg-static as a devDependency. Commit.
+
+D3. README rewrite (as specified earlier: pitch, live link, GIF, problem
+    with citations, requirements table, architecture, classification,
+    release guarantees, measured results, security, Free-plan AI budget
+    note, run locally, limitations, Next, starter credit). Commit.
+
+D4. Bring PROMPTS.md up to date, marking sections for me to rewrite in
+    my own words. Commit and stop.
+</pasted_content id="0656">
