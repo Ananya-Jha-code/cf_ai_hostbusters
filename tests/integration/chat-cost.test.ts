@@ -17,6 +17,10 @@ import { recordCheck } from "../../src/agent/checks";
 import { storageDb, type Db } from "../../src/agent/db";
 import { importHostnames } from "../../src/agent/import";
 import { getLiveHostname, putSettings } from "../../src/agent/repo";
+import {
+  CHAT_MAX_OUTPUT_TOKENS,
+  CHAT_MAX_STEPS
+} from "../../src/config/limits";
 import { neuronsFor } from "../../src/core/neurons";
 import type { DnsEvidence } from "../../src/core/routes";
 import { SAMPLE_ROWS, SAMPLE_SETTINGS } from "../../src/seed/sample";
@@ -248,5 +252,75 @@ describe("what a chat turn costs (Workers Free plan)", () => {
       ].join("\n")
     );
     expect(total).toBeGreaterThan(0);
+    // F2: every call is capped; no typical turn needs more calls than allowed.
+    for (const c of model.doStreamCalls)
+      expect(c.maxOutputTokens).toBe(CHAT_MAX_OUTPUT_TOKENS);
+  });
+
+  it("measures a heavy turn: long history, many rows, a model that keeps calling tools", async () => {
+    client = await openChat();
+    const stub = env.SweepAgent.get(
+      env.SweepAgent.idFromName(client.visitorId)
+    );
+    await runInDurableObject(stub, (_a: SweepAgent, state) => {
+      const db = storageDb(state.storage);
+      seedSample(db);
+      const r = importHostnames(
+        db,
+        Array.from({ length: 60 }, (_, i) => ({
+          hostname: `shop-${i}.customer-${i}.example-saas-customer.com`,
+          customer_status: "churned"
+        })),
+        "user",
+        Date.now()
+      );
+      if (!r.ok) throw new Error("seed import failed");
+    });
+    // Six earlier turns with long answers (each over the output cap).
+    const earlier: ScriptStep[] = Array.from({ length: 6 }, () => ({
+      text: answer(2400)
+    }));
+    // Then a turn where the model keeps calling tools, each different.
+    const heavy: ScriptStep[] = [
+      { tool: "list_hostnames", input: {} },
+      { tool: "list_hostnames", input: { state: "unknown" } },
+      { tool: "get_hostname", input: { hostname: "dns.google" } },
+      { tool: "get_hostname", input: { hostname: "www.microsoft.com" } },
+      { text: answer(2400) }
+    ];
+    const model = scriptedModel([...earlier, ...heavy]);
+    await client.useModel(model);
+    for (let i = 0; i < 6; i++) {
+      client.send(
+        chatRequest(`e${i}`, [
+          ...(await client.storedMessages()),
+          userMessage(`Earlier question ${i}: tell me about the sweep.`)
+        ])
+      );
+      await client.response(`e${i}`);
+    }
+    const first = model.doStreamCalls.length;
+    client.send(
+      chatRequest("h", [
+        ...(await client.storedMessages()),
+        userMessage("Which hostnames should we release, and why?")
+      ])
+    );
+    await client.response("h");
+    const calls = model.doStreamCalls.slice(first);
+    expect(calls.length).toBeLessThanOrEqual(CHAT_MAX_STEPS);
+
+    let input = 0;
+    let output = 0;
+    for (const [i, c] of calls.entries()) {
+      const p = measure(c);
+      input += tokens(p.system + p.tools + p.history + p.toolResults);
+      // What the model could emit at this step, capped as Workers AI would.
+      output += Math.min(tokens(outputChars(heavy[i])), CHAT_MAX_OUTPUT_TOKENS);
+    }
+    console.log(
+      `Heavy turn: ${calls.length} model calls, ${input} input tokens, ${output} output tokens, ${neuronsFor(input, output).toFixed(0)} neurons.`
+    );
+    expect(input).toBeGreaterThan(0);
   });
 });

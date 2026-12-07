@@ -89,18 +89,26 @@ export const CHAT_MESSAGE_MAX_CHARS = 2000;
 /** Message and request ids from the browser. */
 export const CHAT_MESSAGE_ID_MAX_CHARS = 128;
 /**
- * Budget for one turn, at roughly 4 characters a token: system prompt and
- * tool definitions about 3,000 tokens, history at most 12,000 characters
- * (3,000 tokens), up to 4 tool results of at most 6,000 characters each
- * (6,000 tokens), and the answer. About 13,000 of the 24,000.
+ * Budget for one turn, at roughly 4 characters a token, sized for the
+ * Workers Free plan's 10,000 neurons a day (F2; measured in spikes/README.md,
+ * "Chat cost on the Workers Free plan"). Each model call resends the system
+ * prompt and tool definitions (about 1,640 tokens), so the number of calls
+ * matters most; then output, at 7.7 times the input price per token.
+ * History: the last 3 earlier turns, as text, at most 4,000 characters.
+ * Tool results: at most 3,000 characters each. At most 4 model calls (3
+ * tool round trips and an answer), each answer at most 400 tokens. Worst
+ * case about 15,000 input and 1,600 output tokens, some 730 neurons; the
+ * full history stays stored.
  */
-export const CHAT_HISTORY_MAX_MESSAGES = 20;
-export const CHAT_HISTORY_MAX_CHARS = 12_000;
-/** Model calls in one turn: each tool round trip is one, so 4 tool calls and an answer. */
-export const CHAT_MAX_STEPS = 5;
-export const CHAT_MAX_OUTPUT_TOKENS = 1024;
+/** The new message and the 3 turns before it (user and assistant each). */
+export const CHAT_HISTORY_MAX_MESSAGES = 7;
+export const CHAT_HISTORY_MAX_CHARS = 4000;
+/** Model calls in one turn: each tool round trip is one, so 3 tool calls and an answer. */
+export const CHAT_MAX_STEPS = 4;
+/** Real answers ran 43 to 107 tokens in the step 15 eval; this caps the worst case. */
+export const CHAT_MAX_OUTPUT_TOKENS = 400;
 /** One tool result, as JSON characters. */
-export const TOOL_RESULT_MAX_CHARS = 6000;
+export const TOOL_RESULT_MAX_CHARS = 3000;
 /** DNS values of one kind (addresses, nameservers, …) in one tool result. */
 export const TOOL_RESULT_MAX_LIST = 8;
 /** Rows list_hostnames returns at most; the size cap may cut it further. */
@@ -109,7 +117,7 @@ export const LIST_HOSTNAMES_MAX = 50;
 export const GET_HISTORY_MAX = 10;
 /** Hostnames in one import_hostnames call (a list typed into chat). */
 export const CHAT_IMPORT_MAX = 50;
-/** The import_hostnames argument, in characters (the answer is capped at 1,024 tokens anyway). */
+/** The import_hostnames argument, in characters (the model's output is capped at 400 tokens anyway). */
 export const CHAT_IMPORT_MAX_CHARS = 4000;
 /** §17: chat turns per visitor, every window applies. */
 export const CHAT_TURN_LIMITS = [
