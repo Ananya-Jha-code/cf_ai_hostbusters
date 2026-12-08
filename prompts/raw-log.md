@@ -1211,3 +1211,78 @@ docs/demo/hostbusters-demo.mp4 and docs/demo/hostbusters.gif, and update
 the README if anything about the chat part changed. Run it once only;
 don't retry the chat step if it fails, tell me instead. Commit and stop.
 </pasted_content id="0656">
+
+### 2026-12-08T00:12:28.802Z (session 1be0e0cd)
+
+<pasted_content id="0656">
+The README is too wordy. Rewrite it to be scannable, about 120 lines,
+with diagrams instead of prose. Move any detail you cut into
+docs/DESIGN.md (link to it); don't lose facts. Every claim must stay true
+to the code.
+
+Structure:
+1. Title, one-line pitch, live link, GIF, then the video player link (keep
+   the user-attachments link as it is).
+2. "The problem": 3 bullets max, with the citations.
+3. "How it works": the architecture diagram below, then one line per box
+   only if needed.
+4. "Lifecycle": the state diagram below, plus the classification table.
+5. "Safety guarantees": at most 6 one-line bullets (final uncached check
+   gates release, drifted never released, If-Match on every change,
+   idempotent release, circuit breaker, model can't change state).
+6. "Assignment requirements": the 4-row table.
+7. "Results": a small table of the measured numbers.
+8. "Run locally": commands only.
+9. "Limitations and Next": short bullets. Credit the agents-starter.
+
+Start from these diagrams and correct anything that doesn't match the
+code (names, bindings, which component calls which):
+
+```mermaid
+flowchart LR
+  U["Browser<br/>table + drawer + chat"] -->|"REST /api (If-Match)"| W
+  U -->|"WebSocket /agents (chat)"| W
+  W["Worker<br/>cookie, Origin, CSP,<br/>rate limits"] --> A
+  A["SweepAgent<br/>Durable Object, one per visitor<br/>SQLite: hostnames, checks, events"]
+  A -->|start| CW["CheckWorkflow<br/>collect DNS evidence"]
+  A -->|"start after grace"| RW["ReleaseWorkflow<br/>final check, release, verify"]
+  CW --> D["DNS over HTTPS<br/>cloudflare-dns.com"]
+  RW --> D
+  RW --> AD["Inventory adapter<br/>manual (simulated)"]
+  A -->|"chat turns, read-only tools"| L["Workers AI<br/>Llama 3.3 70B"]
+  A --> B["NeuronBudget<br/>Durable Object"]
+```
+
+```mermaid
+stateDiagram-v2
+  [*] --> unknown
+  unknown --> healthy
+  unknown --> drifted
+  unknown --> watching
+  watching --> suspect: 7 days not routing
+  unknown --> abandoned: churned, not routing
+  unknown --> captive: churned, still routing
+  abandoned --> approved: human approves (If-Match)
+  captive --> approved
+  suspect --> approved
+  approved --> abandoned: cancel or re-check fails
+  approved --> releasing: grace over, final check passes
+  releasing --> released
+  releasing --> approved: adapter fails (retry, cap 5)
+  abandoned --> kept: Keep for N days
+  kept --> unknown: review date
+```
+
+Check both diagrams render: no unquoted special characters in labels.
+Commit and stop.
+</pasted_content id="0656">
+
+### 2026-12-08T00:15:24.108Z (session 1be0e0cd)
+
+<task-notification>
+<task-id>befit6m8l</task-id>
+<tool-use-id>toolu_015TUpJvDimjPuC4SKqYDAf3</tool-use-id>
+<output-file>C:\Users\anany\AppData\Local\Temp\claude\91736eeec8cd7d0f\fe015f5f-35f8-41f6-be88-e9c89e0b03d5\tasks\befit6m8l.output</output-file>
+<status>completed</status>
+<summary>Background command "Run unit and integration tests for current counts" completed (exit code 0)</summary>
+</task-notification>

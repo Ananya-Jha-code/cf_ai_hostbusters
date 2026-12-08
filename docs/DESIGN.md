@@ -341,6 +341,34 @@ Errors are RFC 9457 `application/problem+json` [24], with `type` `/problems/<slu
 
 WebSocket `/agents/sweep-agent/{name}` carries chat and pushes the hostname summary and sweep progress to the UI through the SDK's state sync. The edge requires a valid cookie (401), `{name}` equal to the visitor id and the class `sweep-agent` (403), and a same-origin `Origin` on the upgrade and on state-changing methods (403; this blocks cross-site WebSocket hijacking). Agent state is server-written only: `SweepAgent.validateStateChange` refuses any update that comes from a client connection. The state (`src/agent/state.ts`) is `{ change, total, counts, sweep }`: `counts` has every state, released included; `sweep` is the latest sweep's id, status (`running`, `finished`, or `halted` until acknowledged), times, progress and counts by class, or `null`; `change` moves on every push. The agent pushes it after each write route (`PUT /settings`, import, `PATCH`, a check request, a sweep start, approve, cancel, keep, acknowledge), after a Keep's review, after every recorded check, after a sweep starts, and after the chat tool imports rows. The SDK sends the current state to each new connection. Rows themselves are fetched over REST: the UI refetches the table when `change` moves.
 
+**Trying the API from a shell** (moved from the README). The API is at `http://localhost:5173/api/v1` under `npm run dev`. Three rules:
+
+- **Keep the cookie.** The first request sets the signed visitor cookie, `__Host-hb_visitor`, and each visitor has its own data. With curl, keep it in a cookie jar (`-c` and `-b`).
+- **Send `Origin`** on every `POST`, `PUT`, `PATCH` and `DELETE`, or the request gets 403.
+- **Keep the quotes in `If-Match`.** An ETag is a quoted string, such as `"settings.0"`, and the quotes are part of the value. Windows PowerShell 5.1 strips double quotes from the arguments it passes to `curl.exe`, so escape them as `\"`. A value without quotes gets 400 `invalid-request`.
+
+These commands are for Windows PowerShell 5.1. In PowerShell 7.3 or later, write plain `"` with no backslashes; that variant is untested.
+
+```powershell
+$B = "http://localhost:5173/api/v1"; $jar = "$env:TEMP\hb-cookies.txt"
+$O = "Origin: http://localhost:5173"; $J = "Content-Type: application/json"
+
+curl.exe -s -c $jar -b $jar "$B/session"
+
+# The first save needs If-Match "settings.0" (GET /settings returns the current ETag).
+curl.exe -s -c $jar -b $jar -X PUT "$B/settings" -H $O -H $J -H 'If-Match: \"settings.0\"' -d '{\"saas_target\":\"www.microsoft.com-c-3.edgekey.net\",\"apex_ips\":[],\"grace_days_abandoned\":7,\"grace_days_captive\":1,\"demo_mode\":true,\"inventory_source\":\"manual\"}'
+
+# Import takes a bare JSON array of rows.
+curl.exe -s -c $jar -b $jar -X POST "$B/hostnames:import" -H $O -H $J -d '[{\"hostname\":\"www.microsoft.com\",\"customer_status\":\"active\"},{\"hostname\":\"github.com\",\"customer_status\":\"active\"}]'
+
+curl.exe -s -c $jar -b $jar -X POST "$B/sweeps" -H $O
+curl.exe -s -c $jar -b $jar "$B/sweeps/1"        # finished when finished_at is set
+curl.exe -s -c $jar -b $jar "$B/hostnames"       # state, routes_to_us and etag per row
+curl.exe -s -c $jar -b $jar "$B/hostnames/1/checks"
+```
+
+Live DNS changes, so the classes can differ from one run to the next.
+
 ## 12. Evidence
 
 All DNS lookups use Cloudflare's DNS over HTTPS resolver at `https://cloudflare-dns.com/dns-query`, sent as a `GET` with the header `accept: application/dns-json` [10][11].
@@ -686,6 +714,15 @@ Milestone 2 also includes a hand-written DoH fixture for a CNAME chain that ends
 Milestone 2 also validates `apex_ips` with `parseCidr` when settings are saved, and validates the Cloudflare ranges list when it is fetched or bundled. A bad entry makes `routesToUs` throw, which fails every check.
 
 **Release in the UI (Milestone 4).** The drawer has a Release section (`src/ui/release.ts`, pure, and `hostname-drawer.tsx`): Approve for a releasable row (a `drifted` row says it is never released; while a halted sweep is not acknowledged, approvals are shown as paused), Cancel approval, and Keep for a number of days. Each sends the row's ETag, and a 412 reloads the row with a message. An approved row shows a countdown to `release_after`, ticking every second, labelled "Demo timing" in demo mode; past it, "Grace period over: re-checking before release", or, when the latest check is a DNS error, "Waiting: final check couldn't read DNS, retrying", so a final check that keeps failing is not silent. Failed attempts are counted against the cap. A released row says "Simulated: released in HostBusters' own records only. Nothing was removed upstream." in manual mode. The sweep summary shows a halted sweep as a banner (how many of the sweep's hostnames stopped routing, and why that is suspicious) with Acknowledge, which takes the sweep's current ETag from `GET /sweeps/{id}`; Start sweep is disabled until then.
+
+**Measured results (moved from the README, 2026-12-07).**
+
+- **Tests:** 1,749 unit and 215 integration tests pass (`npm test`). The integration tests run in workerd with real Durable Object SQLite, Workflows and `schedule()`, and no AI binding. Release-path fixtures cover a customer becoming active during grace, the adapter failing mid-release, duplicate releases, the failure cap, and a mass change halting a sweep.
+- **Live:** the browser suite passed 8 of 8 against the deployed app on 2026-12-06 with chat skipped (`HB_E2E_SKIP_CHAT=1`, `HB_E2E_BASE_URL`): the sample sweep's classes from Cloudflare's edge DNS, and the release demo, where the agent's own timer released the row after the grace period.
+- **Demo recording** (`npm run demo:record`, `scripts/demo/record.mjs`, 2026-12-07): one run against the live app in a fresh browser context, 65 s with the 60 s grace sped up 8 times and captioned. It ends with "Why is github.com drifted?", answered through `get_hostname` with the stored finding code (`ADDRESS_ELSEWHERE`).
+- **Chat quality** (one run of the eval set on the current prompt, `docs/EVALUATION.md`): 0 tool calls on 9 no-tool prompts; 0 invalid tool inputs in 28 calls; 14 of 14 row questions looked the row up and cited its decisive finding. Listing hostnames in chat is unreliable (2 of 6); the table is the reliable list, and the chat is for explaining a hostname.
+- **Chat cost** (estimated at 4 characters a token from what each model call is sent, not billed usage; `spikes/README.md`): a typical turn is about 130 neurons; the per-turn caps hold the worst case to about 730.
+- **Not yet verified:** whether Workers AI reports token usage for this model's streams (section 15; a call that reports none is charged 100 neurons and the per-turn log line shows `missing`); whether chat streaming fits the Free plan's 10 ms CPU per request (spike G); whether the Rate Limiting binding is active on the Free plan (section 17; without it the per-IP limits are skipped with a warning, and the per-visitor limits and budget remain).
 
 **Next (deferred from Milestone 4).** Not built, and not claimed anywhere in the app:
 
