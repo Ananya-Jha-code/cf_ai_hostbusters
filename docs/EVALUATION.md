@@ -83,7 +83,7 @@ The model's output varies, so these are fixed rules in code, not prompt instruct
 Also deterministic, from earlier steps:
 
 - **String-first tool schemas.** Spike B found numbers sent as strings; the model still does it: 28 of the 36 `limit` arguments across all step 15 runs were strings.
-- **The step limit**, 5 model calls per turn.
+- **The step limit**, 4 model calls per turn since the Free-plan budget (5 in the step 15 runs).
 - **History pruning** (`pruneHistory`).
 - **The chat gate:** the server owns the history.
 

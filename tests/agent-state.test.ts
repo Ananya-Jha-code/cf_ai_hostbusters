@@ -18,7 +18,10 @@ const sweep: SweepView = {
   inFlight: 2,
   pending: 1,
   byClass: { healthy: 1 } as SweepView["byClass"],
-  haltedReason: null
+  haltedReason: null,
+  flipped: 0,
+  acknowledgedAt: null,
+  etagSeq: 0
 };
 
 describe("buildAgentState", () => {
@@ -27,7 +30,8 @@ describe("buildAgentState", () => {
       change: 0,
       total: 0,
       counts: zeros,
-      sweep: null
+      sweep: null,
+      chat_budget: null
     });
   });
 
@@ -44,8 +48,14 @@ describe("buildAgentState", () => {
       change: 8,
       total: 5,
       counts: { ...zeros, abandoned: 2, healthy: 3 },
-      sweep: null
+      sweep: null,
+      chat_budget: null
     });
+  });
+
+  it("carries the chat budget the agent last saw", () => {
+    const b = { exhausted: true, resets_at: 86_400_000 };
+    expect(buildAgentState([], null, 0, b).chat_budget).toEqual(b);
   });
 
   it("the latest sweep with its status", () => {
@@ -59,7 +69,8 @@ describe("buildAgentState", () => {
       in_flight: 2,
       pending: 1,
       by_class: { healthy: 1 },
-      halted_reason: null
+      halted_reason: null,
+      flipped: 0
     });
     expect(
       buildAgentState([], { ...sweep, finishedAt: 2000 }, 0).sweep?.status
@@ -68,6 +79,19 @@ describe("buildAgentState", () => {
       buildAgentState([], { ...sweep, haltedReason: "circuit-breaker" }, 0)
         .sweep?.status
     ).toBe("halted");
+    // Acknowledged (§14): no longer halted.
+    expect(
+      buildAgentState(
+        [],
+        {
+          ...sweep,
+          finishedAt: 2000,
+          haltedReason: "circuit-breaker",
+          acknowledgedAt: 3000
+        },
+        0
+      ).sweep?.status
+    ).toBe("finished");
   });
 
   it("an unknown state in the counts is refused, not shown", () => {

@@ -197,7 +197,7 @@ export function applyTransitionWithin(
   const updated = db.exec(
     `UPDATE hostnames
         SET state = ?, version = ?, generation = ?, approved_from = ?, release_after = ?,
-            kept_until = ?, updated_at = ?
+            kept_until = ?, release_failures = ?, updated_at = ?
       WHERE id = ? AND generation = ? AND state = ? AND version = ?
       RETURNING id`,
     u.state,
@@ -206,6 +206,7 @@ export function applyTransitionWithin(
     u.approvedFrom,
     u.releaseAfter,
     u.keptUntil,
+    u.releaseFailures,
     ctx.now,
     id,
     where.generation,
@@ -302,6 +303,64 @@ export function updateCustomerWithin(
   );
   if (updated.length === 0) return { ok: false, error: "stale" };
   return { ok: true, row: getHostname(db, id) as HostnameRow };
+}
+
+export type CustomerChange =
+  | { ok: true; row: HostnameRow; cancelledApproval: boolean }
+  | { ok: false; error: "not-found" | "stale" | "release-in-progress" };
+
+/**
+ * A change of customer fields, as PATCH and import make it (§10, §11).
+ * A release in flight owns its row, so any change to a `releasing` row
+ * is refused. On an `approved` row a status change first cancels the
+ * approval back to `approved_from` (§7, reason customer-status-changed,
+ * citing the latest check): it was made for the old status. The caller
+ * requests a check when `cancelledApproval`. Joins the caller's
+ * transaction.
+ */
+export function changeCustomerWithin(
+  db: Db,
+  id: number,
+  expectedVersion: number,
+  patch: CustomerPatch,
+  now: number
+): CustomerChange {
+  const row = getHostname(db, id);
+  if (row === null) return { ok: false, error: "not-found" };
+  if (row.version !== expectedVersion) return { ok: false, error: "stale" };
+  if (row.state === "releasing")
+    return { ok: false, error: "release-in-progress" };
+  const statusChanges =
+    patch.customerStatus !== undefined &&
+    patch.customerStatus !== row.customerStatus;
+
+  let version = row.version;
+  let cancelledApproval = false;
+  if (statusChanges && row.state === "approved") {
+    const checkId =
+      db.exec<{ id: number | null }>(
+        "SELECT MAX(id) AS id FROM checks WHERE hostname_id = ?",
+        id
+      )[0]?.id ?? null;
+    const c = applyTransitionWithin(
+      db,
+      id,
+      row.approvedFrom as State,
+      "user",
+      { generation: row.generation, state: row.state, version },
+      {
+        now,
+        reason: "customer-status-changed",
+        ...(checkId !== null ? { checkId } : {})
+      }
+    );
+    if (!c.ok)
+      throw new Error(`customer change cancel: ${c.error}: ${c.detail}`);
+    version = c.row.version;
+    cancelledApproval = true;
+  }
+  const r = updateCustomerWithin(db, id, version, patch, now);
+  return r.ok ? { ok: true, row: r.row, cancelledApproval } : r;
 }
 
 export interface CheckFields {
@@ -494,12 +553,13 @@ function insertEvent(
     actor: Actor;
     reason: string;
     checkId: number | null;
+    keptUntil: number | null;
     at: number;
   }
 ): void {
   db.exec(
-    `INSERT INTO events (hostname_id, generation, from_state, to_state, actor, reason, check_id, at)
-     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+    `INSERT INTO events (hostname_id, generation, from_state, to_state, actor, reason, check_id, kept_until, at)
+     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     hostnameId,
     event.generation,
     event.fromState,
@@ -507,6 +567,7 @@ function insertEvent(
     event.actor,
     event.reason,
     event.checkId,
+    event.keptUntil,
     event.at
   );
 }
@@ -571,7 +632,8 @@ function snapshot(row: HostnameRow): RowSnapshot {
     version: row.version,
     approvedFrom: row.approvedFrom,
     releaseAfter: row.releaseAfter,
-    keptUntil: row.keptUntil
+    keptUntil: row.keptUntil,
+    releaseFailures: row.releaseFailures
   };
 }
 

@@ -22,7 +22,7 @@ import {
   countLiveHostnames,
   createHostnameWithin,
   getLiveHostname,
-  updateCustomerWithin,
+  changeCustomerWithin,
   type CustomerPatch
 } from "./repo";
 
@@ -33,7 +33,8 @@ export type RowError =
   | "invalid-hostname"
   | "duplicate-in-request"
   | "not-allowed"
-  | "quota-exceeded";
+  | "quota-exceeded"
+  | "release-in-progress";
 
 export type ParsedRow =
   | {
@@ -140,6 +141,8 @@ export type ImportResultRow =
       outcome: "created" | "updated" | "unchanged";
       id: number;
       hostname: string;
+      /** A status change cancelled this row's approval (§7); request a check. */
+      cancelledApproval?: true;
     }
   | { index: number; ok: false; error: RowError; detail?: string };
 
@@ -227,13 +230,21 @@ export function importHostnames(
           hostname: row.hostname
         };
       }
-      const updated = updateCustomerWithin(
+      // The same effect as PATCH (§11): a releasing row is refused, and
+      // a status change cancels an approval.
+      const updated = changeCustomerWithin(
         db,
         existing.id,
         existing.version,
         patch,
         now
       );
+      if (!updated.ok && updated.error === "release-in-progress")
+        return {
+          index: row.index,
+          ok: false,
+          error: "release-in-progress"
+        };
       if (!updated.ok)
         throw new Error(`import update failed: ${updated.error}`);
       return {
@@ -241,7 +252,10 @@ export function importHostnames(
         ok: true,
         outcome: "updated",
         id: existing.id,
-        hostname: row.hostname
+        hostname: row.hostname,
+        ...(updated.cancelledApproval
+          ? { cancelledApproval: true as const }
+          : {})
       };
     });
   });

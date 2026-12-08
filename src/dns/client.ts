@@ -3,7 +3,8 @@
 // the body, a 64 KB read cap, and one retry with jitter for a network
 // error, a timeout or an HTTP 5xx. SERVFAIL arrives as HTTP 200 and is
 // returned like any answer; the evidence collector turns it into a
-// dns_error. No cache: every lookup goes to the resolver (§12 says why).
+// dns_error. No cache: every lookup goes to the resolver (§12 says why),
+// and each request says so (cache: no-store, cache-control: no-cache).
 // fetch, the clock-free sleep and randomness are injected for tests.
 
 import {
@@ -79,7 +80,14 @@ export function createDohClient(options: DohClientOptions): DohClient {
     try {
       const response = await options.fetch(url, {
         method: "GET",
-        headers: { accept: "application/dns-json" },
+        // Guarantee 4: nothing between us and the resolver may answer
+        // from a cache. The resolver's own record cache (within each
+        // record's TTL) is outside any client's control (§12).
+        headers: {
+          accept: "application/dns-json",
+          "cache-control": "no-cache"
+        },
+        cache: "no-store",
         // workerd refuses "error" (spike: TypeError "must be one of follow or
         // manual"). With "manual" a 3xx arrives as a response and is refused
         // below without a retry: redirects are never followed.

@@ -15,7 +15,8 @@ import {
   checkIfMatch,
   hostnameEtag,
   ifNoneMatchHits,
-  settingsEtag
+  settingsEtag,
+  sweepEtag
 } from "../src/http/etag";
 import { isSameOrigin, isUnsafeMethod } from "../src/http/origin";
 import { problem } from "../src/http/problem";
@@ -161,6 +162,7 @@ describe("ETags and preconditions", () => {
     expect(hostnameEtag(7, 3, 42)).toBe('"7.3.42"');
     expect(hostnameEtag(7, 3, null)).toBe('"7.3.0"');
     expect(settingsEtag(5)).toBe('"settings.5"');
+    expect(sweepEtag(4, 2)).toBe('"sweep.4.2"');
   });
 
   it("If-Match: missing is 428", () => {

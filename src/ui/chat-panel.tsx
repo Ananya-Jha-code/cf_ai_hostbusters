@@ -26,6 +26,8 @@ import {
   XCircleIcon
 } from "@phosphor-icons/react";
 import { CHAT_MESSAGE_MAX_CHARS } from "../config/limits";
+import type { AgentChatBudget } from "../agent/state";
+import { BUDGET_REPLY } from "../core/budget";
 import {
   TOOL_CALL_ANSWER_MESSAGE,
   UNFINISHED_ANSWER_MESSAGE,
@@ -185,7 +187,8 @@ export function ChatPanel({
   agent,
   connected,
   now,
-  sampleHostnames
+  sampleHostnames,
+  chatBudget
 }: {
   agent: Agent;
   connected: boolean;
@@ -193,7 +196,11 @@ export function ChatPanel({
   now: number;
   /** Sample rows' hostnames, for the caveat under answers naming them. */
   sampleHostnames: readonly string[];
+  /** The global daily AI budget as the agent last saw it. */
+  chatBudget: AgentChatBudget | null;
 }) {
+  const budgetSpent =
+    chatBudget !== null && chatBudget.exhausted && now < chatBudget.resets_at;
   const [input, setInput] = useState("");
   const messagesEndRef = useRef<HTMLDivElement>(null);
   const textareaRef = useRef<HTMLTextAreaElement>(null);
@@ -382,6 +389,13 @@ export function ChatPanel({
               {error.message || "The message could not be sent."}
             </Text>
           </div>
+        )}
+        {budgetSpent && (
+          <output className="block px-4 pt-3">
+            <Text size="xs" variant="secondary">
+              {BUDGET_REPLY}
+            </Text>
+          </output>
         )}
         <form
           onSubmit={(e) => {

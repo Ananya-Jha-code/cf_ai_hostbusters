@@ -2,7 +2,7 @@
 
 Claude (claude.ai) for research and design, Claude Code in VS Code (Opus 5.5) for implementation.
 
-From session 2 on, prompts are copied verbatim from `prompts/raw-log.md`, in order, with editor context tags removed. Session 1 was not logged and is reconstructed from saved transcripts. Timestamps are UTC. Notes in italics say what happened after a prompt.
+From session 2 on, prompts are copied verbatim from `prompts/raw-log.md`, in order, with editor context tags removed. Session 1 was not logged and is reconstructed from saved transcripts. Timestamps are UTC. Notes in italics say what happened after a prompt. Notes and section summaries marked **Rewrite in my own words** are drafts written by Claude from the session, still to be rewritten by me.
 
 ## Phase 0: Research and design
 
@@ -1125,3 +1125,255 @@ Then draft the Milestone 3 section of PROMPTS.md then commit
 ```
 
 _With the guards, "List 3 hostnames." listed the rows in 1 of 3 runs (0 before) and "List the hostnames." in 1 of 3. No blank or raw JSON answers reached the UI. Chat listing is recorded as a known limitation in docs/EVALUATION.md._
+
+## Milestone 4
+
+_**Rewrite in my own words.**_ _(section summary)_
+
+### Session 6, continued (session 1be0e0cd)
+
+#### 2026-12-07 02:10
+
+```text
+Read .claude/CLAUDE.md and docs/DESIGN.md (§7, §8, §11, §14–§17, §19).
+Milestone 4: approval, cancel and keep; grace periods (demo mode 60 s);
+ReleaseWorkflow with the fresh uncached re-check and gate; reconcile for
+approved and releasing rows; the circuit breaker; propose_release and its
+card in the chat, plus approve/cancel/keep in the UI drawer.
+Don't write code yet. Propose a step breakdown, one commit per step with
+tests, and list any design gaps. Include fixture tests for: customer
+becomes active during grace (approval cancelled), adapter fails
+mid-release, duplicate release, mass change halts the sweep. Plan how the
+e2e flow will show approve → grace → released for the demo.
+```
+
+_The plan had 8 steps and 12 design gaps. The biggest: §14 had the workflow classify the final check, but §16.1 says only the agent's transaction classifies; and a fixed instance id per approval would block every retry after a failed release._ _**Rewrite in my own words.**_
+
+#### 2026-12-07 02:16
+
+```text
+Plan approved. Decisions on the gaps:
+
+1. Accepted. prepare bumps the generation with compare-and-set; one RPC
+   records the final check, classifies it, and either cancels or begins
+   the release in one transaction. Add a test that a regular check still
+   in flight at the old generation is discarded once prepare has run.
+2. Accepted. When a timer and reconcile start the same attempt, catch
+   instance.already_exists, count it as "already running", and log it
+   without raising an error. Test it.
+3. Changed. A PATCH of customer status on an approved row cancels the
+   approval in the same transaction (reason customer-status-changed; the
+   event cites the latest check), then requests a check. Refuse a PATCH
+   while releasing (409), as proposed.
+4. Accepted: count only yes→no routing changes; rows with no earlier
+   check don't count; trip at ≥5 rows and ≥30% of the sweep. Releases
+   already in releasing (past the gate) finish; approved rows that come
+   due wait at the gate. Cancel and Keep stay allowed.
+5. Accepted: POST /sweeps/{id}/acknowledge with If-Match, plus an event.
+6. Accepted: REST only. Update §9 and §15. The model never gets a tool
+   that changes state.
+7. Accepted: approve per row; the card shows at most 10 rows.
+8. Accepted. The UI says "Simulated" in manual mode; nothing claims
+   upstream removal happened.
+9. Changed. Step retries: 3, with backoff from 5 s. Reconcile retries,
+   but after 5 failed attempts in a row it cancels the approval back to
+   approved_from (reason release-failed-repeatedly, with an event), so a
+   person has to approve again. The drawer shows the failure count.
+   Fixture test for the cap.
+10. Accepted: Keep for 1 to 365 days.
+11. Accepted: the 6-hour approved re-check now; hourly captive deferred.
+12. Accepted: system.v3. Run
+```
+
+_My message was cut off after "Run"; Claude said so instead of guessing silently. In step 4.1 it found that the new "cancel after 5 failures" rule matches the same (from, to, actor) as the in-grace no-op, so the fixed reason decides between them. It formatted with `npx prettier`, which isn't this project's formatter; that's why I added the formatter rule to CLAUDE.md._ _**Rewrite in my own words.**_
+
+#### 2026-12-07 02:30
+
+```text
+1. Decision 12, in full: system.v3. Run the eval on the new release
+   scenarios, and also rerun the no-tool-prompt set and the invalid-input
+   set, since adding a tool can change how often the model calls tools.
+   Record both against v2.
+
+   The part that was cut off, apply these too:
+   - The card renders rows and ETags only from the propose_release tool
+     result object, never from the model's text. Approve sends that ETag
+     as If-Match; a 412 shows "changed since this card; ask again".
+   - The final check must bypass any cache explicitly; assert this in a
+     test.
+   - Demo mode is the only path to the 60 s grace; the default stays at
+     the 7-day and 1-day settings. Add a test that a non-demo row can
+     never get a release_after under 1 day.
+   - The e2e waits with an explicit timeout of at most 180 s. If
+     schedule() doesn't fire reliably under vite preview, stop and tell
+     me before writing a workaround.
+
+2. (a): a sweep_events table, written in the same transaction as the
+   change it records. Record the breaker tripping and the acknowledge
+   there. Pruning stays separate from per-hostname events.
+
+3. Accepted: "sweep.<id>.<n>", n bumped on halt and on acknowledge.
+   Test that a stale acknowledge gets 412.
+
+4. Accepted: days, 1 to 365. Store the computed review time on the row
+   and include it in the response and the event.
+
+Also add a line to .claude/CLAUDE.md: "Format only with the project's
+formatter (oxfmt via npm scripts). Never run npx for a tool that isn't
+in package.json."
+
+Go on to 4.2.
+```
+
+_In 4.2 the first halt marked every unfinished item skipped, including the one whose check had just tripped the breaker; the test caught it. With the flip hook turned off, 9 of the 12 breaker tests failed._ _**Rewrite in my own words.**_
+
+#### 2026-12-07 02:41
+
+```text
+Close (not resume) is right. Keep it.
+
+Migration 7 with the typed columns: events.kept_until and
+hostnames.release_failures. Add a CHECK that kept_until is set only on
+keep events. release_failures resets to 0 on a successful release, on
+cancel and on a new approval; test each reset.
+
+One more test for 4.2: a CheckWorkflow for an item that was skipped by
+the halt finishes afterwards. Its check is stored normally, no error is
+raised, the sweep stays closed and its counts don't change, and a flip
+in that check doesn't write another breaker-tripped event.
+
+Then go on to 4.3. Approve must refuse with 409 sweep-halted while any
+sweep is halted (use haltedSweepId); cancel and keep stay allowed.
+```
+
+_The extra test found a real bug: a check that finished after the halt changed the closed sweep's `flipped` count from 5 to 6._ _**Rewrite in my own words.**_
+
+#### 2026-12-07 02:55
+
+```text
+New scope for the rest of Milestone 4:
+
+Keep: 4.3; 4.4 in full, with all its fixtures; 4.5 limited to reconcile
+for approved-past-due and stuck-releasing rows; 4.7; 4.8.
+Defer, listed under "Next" in DESIGN §19 and the README: 4.6
+(propose_release, the chat card, system.v3, the eval rerun), the 6-hour
+approved re-check, and the Keep review timer (still store and show
+kept_until).
+
+Work through 4.3 to 4.5 without stopping, one commit per step, tests
+first. Stop after 4.5 and give me one summary of all three. Don't cut
+the 4.4 fixtures: customer becomes active during grace, the adapter
+fails mid-release, duplicate release, and the failure cap.
+
+Then the ship steps, in this order:
+S1. Per-IP rate limits on /api/* and the chat using the Workers Rate
+    Limiting binding, with RFC 9457 429 responses and tests.
+S2. Stop and tell me when it's ready to deploy. I'll run the secret and deploy commands myself.
+```
+
+_While building 4.4 Claude found that an import changing customer status left the approval in place, unlike PATCH; fixed in its own commit. The Keep review timer I deferred here had already been built in 4.3; Claude flagged the conflict instead of quietly removing it._ _**Rewrite in my own words.**_
+
+#### 2026-12-07 03:16
+
+```text
+Keep the Keep review timer; remove it from any "Next" list.
+
+If the two tests that set releasing with direct SQL aren't on the real
+path yet, switch them now if it's quick; otherwise leave them with their
+comments.
+
+In 4.7, when an approved row is past release_after but the last final
+check failed on DNS, the drawer shows "Waiting: final check couldn't
+read DNS, retrying" so it isn't silent.
+
+Go on: 4.7, 4.8, S1, then stop at S2. One summary at the end.
+```
+
+_`schedule()` fired under `vite preview`: approve, 60 s of grace, final check and release in 1.1 minutes. The only e2e failure was the chat waiting on an exhausted Workers AI quota. The rate-limit docs say the counts are approximate, per location, and that IP keys are discouraged; Free-plan availability isn't stated._ _**Rewrite in my own words.**_
+
+## Ship: Free plan, deployment and demo
+
+_**Rewrite in my own words.**_ _(section summary)_
+
+### Session 6, continued (session 1be0e0cd)
+
+#### 2026-12-07 03:46
+
+```text
+We're staying on the Workers Free plan: 10,000 neurons a day for all
+Workers AI use, reset at 00:00 UTC, and 10 ms CPU per request. Llama 3.3
+stays.
+
+F1. Measure first: from the eval transcripts or a mock-model run,
+    report the input and output tokens for a typical turn (system
+    prompt, tool definitions, history, tool results) and estimate the
+    neurons, using 26,668 per M input and 204,805 per M output tokens.
+
+F2. Cut the cost per turn without changing behaviour: cap maxOutputTokens
+    (about 400), send only the last few turns of history to the model
+    (the full history stays stored), cap tool-result size, at most 3 tool
+    steps per turn. Show before and after token counts. Don't change the
+    prompt wording unless it's pure trimming; if you do, it's a new
+    prompt version.
+
+F3. Global neuron budget: a singleton Durable Object adds up each turn's
+    usage (from the AI SDK usage numbers, converted to neurons) and
+    resets at 00:00 UTC. Stop new turns at CHAT_DAILY_NEURON_BUDGET
+    (default 8,000, leaving headroom). Over budget, chat answers without
+    calling the model: "Today's free AI budget is used up; it resets at
+    00:00 UTC. The table, sweeps and approvals still work." The UI shows
+    the same note. Integration tests.
+
+F4. The rate-limit binding may not exist on the Free plan. If the
+    binding is missing at runtime, fall back to the per-visitor limits
+    plus the global budget and log a warning, instead of 500 on every
+    /api/* request. Test both cases.
+
+F5. Live e2e: an env flag skips the chat steps, so live runs don't use
+    neurons.
+
+Commit each part, including prompts/raw-log.md, and stop.
+```
+
+_No transcript recorded token usage and the quota was spent, so F1 measured what the model is sent, with a mock model: about 130 neurons a typical turn, most of it the 1,640 tokens of system prompt and tool definitions resent with every call. The caps barely changed typical turns (658 to 655 neurons for five) but cut a heavy turn from 874 to 368, and the worst case from about 2,070 to 730._ _**Rewrite in my own words.**_
+
+#### 2026-12-07 04:19
+
+```text
+Log one line per chat turn: model calls, input/output tokens as
+reported (or "missing"), neurons charged, budget used so far. No message
+content. Commit and stop.
+```
+
+_Whether Workers AI reports token usage for this model is still unverified; this line will show it on the first live turns._ _**Rewrite in my own words.**_
+
+#### 2026-12-07 04:37
+
+```text
+The app is deployed at https://cf-ai-hostbusters.ananyajha.workers.dev
+and a manual smoke test passed. Workers AI quota is spent until 00:00 UTC,
+so nothing tonight may call the model.
+
+D1. Run the e2e suite against the live URL with HB_E2E_SKIP_CHAT=1 (base
+    URL from an env var, no code forks). Fix only real failures. Commit.
+
+D2. Demo recording script: Playwright against the live URL, 1280x720,
+    deliberate pauses. Flow: load sample → sweep → drifted github.com has
+    no Approve → approve the abandoned row (show the "Demo timing"
+    countdown) → released, Simulated, timeline → then one chat question,
+    "Why is github.com drifted?". The chat part must be skippable with
+    HB_DEMO_SKIP_CHAT=1. Run it tonight with the chat skipped and save
+    docs/demo/hostbusters-demo.mp4 and docs/demo/hostbusters.gif (under
+    10 MB, grace wait sped up with a caption saying so). If ffmpeg is
+    needed, add ffmpeg-static as a devDependency. Commit.
+
+D3. README rewrite (as specified earlier: pitch, live link, GIF, problem
+    with citations, requirements table, architecture, classification,
+    release guarantees, measured results, security, Free-plan AI budget
+    note, run locally, limitations, Next, starter credit). Commit.
+
+D4. Bring PROMPTS.md up to date, marking sections for me to rewrite in
+    my own words. Commit and stop.
+```
+
+_Against the live URL the e2e suite passed 8 of 8, so there was nothing to fix. In the first recording the caption covered the timeline it was describing; it moved to the bottom left. The GIF is 2.4 MB._ _**Rewrite in my own words.**_

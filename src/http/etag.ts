@@ -15,6 +15,11 @@ export function settingsEtag(version: number): string {
   return `"settings.${version}"`;
 }
 
+/** §14: a sweep's ETag; `seq` goes up when it halts and when it is acknowledged. */
+export function sweepEtag(id: number, seq: number): string {
+  return `"sweep.${id}.${seq}"`;
+}
+
 export type IfMatchResult =
   | "ok"
   | "precondition-required"

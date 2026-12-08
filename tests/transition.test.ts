@@ -59,6 +59,8 @@ function rowIn(
     approvedFrom: inApproval ? APPROVED_FROM : null,
     releaseAfter: inApproval ? NOW - HOUR : null,
     keptUntil: state === "kept" ? NOW - HOUR : null,
+    // Two failed attempts so far, so resets and increments are visible.
+    releaseFailures: inApproval ? 2 : 0,
     ...overrides
   };
 }
@@ -390,7 +392,10 @@ describe("no-ops", () => {
 describe("updates and events", () => {
   it("creating a row", () => {
     expect(
-      transition(null, "unknown", "model", null, { now: NOW, reason: "import" })
+      transition(null, "unknown", "model", null, {
+        now: NOW,
+        reason: "import"
+      })
     ).toEqual({
       ok: true,
       noop: false,
@@ -401,7 +406,8 @@ describe("updates and events", () => {
         generation: 0,
         approvedFrom: null,
         releaseAfter: null,
-        keptUntil: null
+        keptUntil: null,
+        releaseFailures: 0
       },
       event: {
         generation: 0,
@@ -410,6 +416,7 @@ describe("updates and events", () => {
         actor: "model",
         reason: "import",
         checkId: null,
+        keptUntil: null,
         at: NOW
       }
     });
@@ -427,7 +434,8 @@ describe("updates and events", () => {
         generation: 3,
         approvedFrom: null,
         releaseAfter: null,
-        keptUntil: null
+        keptUntil: null,
+        releaseFailures: 0
       },
       event: {
         generation: 3,
@@ -436,6 +444,7 @@ describe("updates and events", () => {
         actor: "system",
         reason: "check",
         checkId: CHECK_ID,
+        keptUntil: null,
         at: NOW
       }
     });
@@ -461,6 +470,22 @@ describe("updates and events", () => {
     });
     rejected(run("approved", "abandoned", "user", {}, row));
     rejected(run("approved", "captive", "user", {}, row));
+  });
+
+  it("a PATCH of customer status cancels like the user's cancel, citing the latest check", () => {
+    expect(
+      run("approved", APPROVED_FROM, "user", {
+        reason: "customer-status-changed"
+      })
+    ).toMatchObject({
+      ok: true,
+      update: { state: APPROVED_FROM, approvedFrom: null, releaseAfter: null },
+      event: {
+        actor: "user",
+        reason: "customer-status-changed",
+        checkId: CHECK_ID
+      }
+    });
   });
 
   it("automatic cancel clears the approval", () => {
@@ -509,6 +534,121 @@ describe("updates and events", () => {
     expect(run("kept", "unknown", "schedule")).toMatchObject({
       update: { state: "unknown", keptUntil: null }
     });
+  });
+});
+
+describe("release-failed-repeatedly: the system cancels after failed attempts", () => {
+  const reason = "release-failed-repeatedly";
+
+  it("approved -> approved_from: a real change, not the in-grace no-op", () => {
+    // checkId present: the "still releasable" no-op rule also matches this
+    // (from, to, actor), so the reason must pick the cancel.
+    expect(run("approved", APPROVED_FROM, "system", { reason })).toMatchObject({
+      ok: true,
+      noop: false,
+      update: {
+        state: APPROVED_FROM,
+        version: 8,
+        approvedFrom: null,
+        releaseAfter: null
+      },
+      event: { actor: "system", reason, fromState: "approved" }
+    });
+  });
+
+  it("needs no check id: it follows failed releases, not a check", () => {
+    expect(
+      run("approved", APPROVED_FROM, "system", { reason, checkId: undefined })
+    ).toMatchObject({ ok: true, noop: false, event: { checkId: null } });
+  });
+
+  it("the target must be exactly approved_from", () => {
+    rejected(
+      run("approved", "captive", "system", { reason, checkId: undefined })
+    );
+  });
+
+  it("another reason with no check id is rejected", () => {
+    rejected(
+      run("approved", APPROVED_FROM, "system", {
+        reason: "adapter-failed",
+        checkId: undefined
+      })
+    );
+  });
+
+  it("not by the schedule or model actors", () => {
+    rejected(run("approved", APPROVED_FROM, "schedule", { reason }));
+    rejected(run("approved", APPROVED_FROM, "model", { reason }));
+  });
+});
+
+describe("release_failures: failed release attempts in a row", () => {
+  it("a failed release adds one, and keeps the approval", () => {
+    expect(
+      run("releasing", "approved", "system", { reason: "release-failed" })
+    ).toMatchObject({
+      update: { state: "approved", releaseFailures: 3 }
+    });
+  });
+
+  it("beginning a release keeps the count", () => {
+    expect(run("approved", "releasing", "system")).toMatchObject({
+      update: { releaseFailures: 2 }
+    });
+  });
+
+  it("a successful release resets it", () => {
+    expect(run("releasing", "released", "system")).toMatchObject({
+      update: { releaseFailures: 0 }
+    });
+  });
+
+  it("a cancel resets it: the user's, a PATCH's, a re-check's, the cap's", () => {
+    expect(run("approved", APPROVED_FROM, "user")).toMatchObject({
+      update: { releaseFailures: 0 }
+    });
+    expect(
+      run("approved", APPROVED_FROM, "user", {
+        reason: "customer-status-changed"
+      })
+    ).toMatchObject({ update: { releaseFailures: 0 } });
+    expect(run("approved", "drifted", "system")).toMatchObject({
+      update: { releaseFailures: 0 }
+    });
+    expect(
+      run("approved", APPROVED_FROM, "system", {
+        reason: "release-failed-repeatedly"
+      })
+    ).toMatchObject({ update: { releaseFailures: 0 } });
+  });
+
+  it("a new approval resets it", () => {
+    expect(
+      run("captive", "approved", "user", {}, { releaseFailures: 4 })
+    ).toMatchObject({ update: { releaseFailures: 0 } });
+  });
+});
+
+describe("events carry kept_until on keep only", () => {
+  it("keep: the event has the review time", () => {
+    expect(run("captive", "kept", "user")).toMatchObject({
+      event: { toState: "kept", keptUntil: FULL_CTX.keptUntil }
+    });
+  });
+
+  it("any other change: null, even with keptUntil in the context", () => {
+    for (const [from, to, actor] of [
+      ["captive", "approved", "user"],
+      ["kept", "unknown", "schedule"],
+      ["approved", "releasing", "system"],
+      ["unknown", "healthy", "system"]
+    ] as const) {
+      const r = run(from, to, actor);
+      expect(r.ok && !r.noop && r.event.keptUntil, `${from} -> ${to}`).toBe(
+        null
+      );
+    }
   });
 });
 

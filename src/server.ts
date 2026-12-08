@@ -1,5 +1,11 @@
 import { createAI } from "agents/models/ai-sdk";
-import { routeAgentRequest, type Connection, type WSMessage } from "agents";
+import {
+  routeAgentRequest,
+  type Connection,
+  type ConnectionContext,
+  type WSMessage
+} from "agents";
+import { clientIp, warnMissingLimiter } from "./http/ip-limit";
 import { admitChatFrame, WIRE } from "./ai/gate";
 import { AIChatAgent, type OnChatMessageOptions } from "@cloudflare/ai-chat";
 import {
@@ -17,6 +23,7 @@ import {
 } from "./agent/checks";
 import { storageDb } from "./agent/db";
 import {
+  applyTransition,
   bumpGeneration,
   countByState,
   getHostname,
@@ -29,6 +36,9 @@ import {
 } from "./agent/state";
 import { migrate } from "./agent/schema";
 import {
+  acknowledgeSweepApi,
+  approveReleaseApi,
+  cancelReleaseApi,
   checksApi,
   consumeRateLimit,
   eventsApi,
@@ -37,6 +47,7 @@ import {
   getSweepApi,
   importApi,
   jsonReply,
+  keepHostnameApi,
   listApi,
   patchHostnameApi,
   problemReply,
@@ -63,7 +74,16 @@ import { SYSTEM_PROMPT_V2 } from "./ai/prompts/system.v2";
 import { guardRepeats } from "./ai/repeat-guard";
 import { buildChatTools } from "./ai/tools";
 import { killSwitchOn } from "./ai/kill-switch";
-import { fixedReply, KILL_SWITCH_REPLY, turnLimitReply } from "./ai/replies";
+import {
+  BUDGET_REPLY,
+  fixedReply,
+  KILL_SWITCH_REPLY,
+  turnLimitReply
+} from "./ai/replies";
+import { NEURON_BUDGET_NAME } from "./agent/neuron-budget";
+import { stepNeurons, type BudgetStatus } from "./core/budget";
+import { addCall, formatTurnLog, newTurnUsage } from "./ai/turn-log";
+import type { AgentChatBudget } from "./agent/state";
 import {
   CHAT_MAX_OUTPUT_TOKENS,
   CHAT_MAX_STEPS,
@@ -71,15 +91,49 @@ import {
   DAILY_SWEEP_CRON,
   RECONCILE_DELAY_MS
 } from "./config/limits";
-import { checkInstanceId, dnsErrorRetryDelayMs } from "./core/check-plan";
+import {
+  checkInstanceId,
+  dnsErrorRetryDelayMs,
+  releaseInstanceId
+} from "./core/check-plan";
 import { isAlreadyExistsError } from "./core/errors";
 import type { CheckParams } from "./workflows/check";
+import type { ReleaseParams } from "./workflows/release";
+import {
+  confirmGoneUpstream,
+  prepareRelease,
+  recordFinalCheck,
+  recordRelease,
+  recordReleaseFailure,
+  findDueApprovals,
+  findStuckReleasing,
+  releaseDueNow,
+  releaseUpstream
+} from "./agent/release";
+import { haltedSweepId } from "./agent/sweeps";
+import { manualInventory } from "./inventory/manual";
+import type { Inventory } from "./inventory/types";
 
 export { CheckWorkflow } from "./workflows/check";
+export { ReleaseWorkflow } from "./workflows/release";
+export { NeuronBudget } from "./agent/neuron-budget";
+
+export type ReconcileReleaseResult =
+  | { id: number; action: "start"; status: string; instanceId?: string }
+  | { id: number; action: "confirm"; status: string };
+
+export type StartReleaseResult =
+  | {
+      status: "started" | "already-running" | "start-failed";
+      generation: number;
+      instanceId: string;
+    }
+  | { status: "not-approved" | "not-due" | "halted" };
 
 export type StartSweepResult =
   | { status: "started"; sweepId: number; total: number }
   | { status: "already-running"; sweepId: number }
+  | { status: "halted"; sweepId: number }
   | { status: "no-settings" };
 
 export type RequestCheckResult =
@@ -96,7 +150,11 @@ const WRITE_ROUTES: ReadonlySet<ApiCall["route"]> = new Set([
   "hostnames.import",
   "hostnames.patch",
   "hostnames.check",
-  "sweeps.start"
+  "hostnames.approve",
+  "hostnames.cancel",
+  "hostnames.keep",
+  "sweeps.start",
+  "sweeps.acknowledge"
 ]);
 
 export class SweepAgent extends AIChatAgent<Env, AgentState> {
@@ -127,28 +185,70 @@ export class SweepAgent extends AIChatAgent<Env, AgentState> {
       switch (decision.action) {
         case "pass":
           return sdkOnMessage(connection, message);
-        case "rewrite":
+        case "rewrite": {
+          // §17: per IP, before the turn counts or reaches the model.
+          const refused = await this.chatIpLimit(connection);
+          if (refused !== null)
+            return this.refuseChat(connection, decision.id, refused);
           return sdkOnMessage(connection, decision.frame);
+        }
         case "refuse":
-          // End the browser's pending request, then send it the stored
-          // history so its local copy drops the refused message.
-          connection.send(
-            JSON.stringify({
-              type: WIRE.USE_CHAT_RESPONSE,
-              id: decision.id,
-              body: `Message not accepted: ${decision.reason}.`,
-              done: true,
-              error: true,
-              outcome: "error"
-            })
-          );
-          this.resyncChat(connection);
-          return;
+          return this.refuseChat(connection, decision.id, decision.reason);
         case "drop":
           this.resyncChat(connection);
           return;
       }
     };
+  }
+
+  /**
+   * Ends the browser's pending chat request with an error, then sends it
+   * the stored history so its local copy drops the refused message.
+   */
+  private refuseChat(connection: Connection, id: string, reason: string) {
+    connection.send(
+      JSON.stringify({
+        type: WIRE.USE_CHAT_RESPONSE,
+        id,
+        body: `Message not accepted: ${reason}.`,
+        done: true,
+        error: true,
+        outcome: "error"
+      })
+    );
+    this.resyncChat(connection);
+  }
+
+  /**
+   * §17: the WebSocket's client IP, kept in the connection's own state
+   * (which survives hibernation; the SDK keeps its flags apart from it),
+   * for the per-IP chat limit.
+   */
+  override async onConnect(
+    connection: Connection,
+    ctx: ConnectionContext
+  ): Promise<void> {
+    connection.setState({ ip: clientIp(ctx.request.headers) });
+    // The page shows the budget note before anyone asks.
+    await this.chatBudgetStatus().catch(() => undefined);
+    return super.onConnect(connection, ctx);
+  }
+
+  /** The per-IP chat limit: null if this turn may go on, else the reason. */
+  private async chatIpLimit(connection: Connection): Promise<string | null> {
+    // On the Workers Free plan the binding may not exist: then the
+    // per-visitor turn limits and the daily AI budget are what limit chat.
+    const limiter = this.env.CHAT_RATE_LIMITER as RateLimit | undefined;
+    if (limiter === undefined) {
+      warnMissingLimiter("CHAT_RATE_LIMITER");
+      return null;
+    }
+    const state = connection.state as { ip?: unknown } | null;
+    const ip = typeof state?.ip === "string" ? state.ip : "unknown";
+    const { success } = await limiter.limit({ key: ip });
+    return success
+      ? null
+      : "too many messages from this network; try again in a minute";
   }
 
   /**
@@ -191,9 +291,49 @@ export class SweepAgent extends AIChatAgent<Env, AgentState> {
       buildAgentState(
         countByState(this.db),
         sweepId === null ? null : getSweep(this.db, sweepId),
-        this.state.change
+        this.state.change,
+        this.chatBudget
       )
     );
+  }
+
+  // ---- The global neuron budget (Workers Free plan).
+
+  /** The NeuronBudget instance this agent charges. Tests use their own. */
+  budgetName = NEURON_BUDGET_NAME;
+  /** The budget as last seen, pushed to the UI for its note. */
+  private chatBudget: AgentChatBudget | null = null;
+
+  private budgetStub() {
+    const ns = this.env.NEURON_BUDGET;
+    return ns.get(ns.idFromName(this.budgetName));
+  }
+
+  /** Keeps the last status, and pushes state when "exhausted" changes. */
+  private seeBudget(b: BudgetStatus): BudgetStatus {
+    const next = { exhausted: b.exhausted, resets_at: b.resetsAt };
+    const prev = this.chatBudget;
+    this.chatBudget = next;
+    if (prev?.exhausted !== next.exhausted || prev.resets_at !== next.resets_at)
+      this.syncState();
+    return b;
+  }
+
+  async chatBudgetStatus(): Promise<BudgetStatus> {
+    return this.seeBudget(await this.budgetStub().status(Date.now()));
+  }
+
+  /** Charges one model call's neurons; the status after, or null if not charged. */
+  private async chargeChat(neurons: number): Promise<BudgetStatus | null> {
+    try {
+      return this.seeBudget(
+        await this.budgetStub().charge(neurons, Date.now())
+      );
+    } catch (e) {
+      // The answer still goes out; the next turn's check sees the budget.
+      console.error("neuron budget not charged", e);
+      return null;
+    }
   }
 
   // ---- REST API v1 (DESIGN §11). The Worker's only way in for REST.
@@ -214,14 +354,47 @@ export class SweepAgent extends AIChatAgent<Env, AgentState> {
         return getSettingsApi(db, call.ifNoneMatch);
       case "settings.put":
         return putSettingsApi(db, call.ifMatch, call.body, now);
-      case "hostnames.import":
-        return importApi(db, call.body, now);
+      case "hostnames.import": {
+        const r = importApi(db, call.body, now);
+        // §7: as after a PATCH, a check under the new customer status.
+        for (const id of r.cancelledApprovals) await this.requestCheck(id);
+        return r.reply;
+      }
       case "hostnames.list":
         return listApi(db, call);
       case "hostnames.get":
         return getHostnameApi(db, call.id, call.ifNoneMatch);
-      case "hostnames.patch":
-        return patchHostnameApi(db, call.id, call.ifMatch, call.body, now);
+      case "hostnames.patch": {
+        const r = patchHostnameApi(db, call.id, call.ifMatch, call.body, now);
+        // §7: an approval cancelled by a customer status change is
+        // followed by a check under the new status.
+        if (r.cancelled) await this.requestCheck(call.id);
+        return r.reply;
+      }
+      case "hostnames.approve": {
+        const reply = approveReleaseApi(db, call.id, call.ifMatch, now);
+        // §14: the grace timer. Reconcile starts any release it misses.
+        if (reply.kind === "json") {
+          const releaseAfter = (reply.body as { release_after: number })
+            .release_after;
+          await this.schedule(new Date(releaseAfter), "releaseDue", {
+            hostnameId: call.id,
+            releaseAfter
+          });
+        }
+        return reply;
+      }
+      case "hostnames.cancel":
+        return cancelReleaseApi(db, call.id, call.ifMatch, now);
+      case "hostnames.keep": {
+        const r = keepHostnameApi(db, call.id, call.ifMatch, call.body, now);
+        if (r.keptUntil !== null)
+          await this.schedule(new Date(r.keptUntil), "reviewKept", {
+            hostnameId: call.id,
+            keptUntil: r.keptUntil
+          });
+        return r.reply;
+      }
       case "hostnames.checks":
         return checksApi(db, call);
       case "hostnames.events":
@@ -267,6 +440,14 @@ export class SweepAgent extends AIChatAgent<Env, AgentState> {
             sweep_id: r.sweepId
           });
         }
+        if (r.status === "halted") {
+          return problemReply(
+            409,
+            "sweep-halted",
+            "a sweep was halted by the circuit breaker; acknowledge it first",
+            { sweep_id: r.sweepId }
+          );
+        }
         return jsonReply(
           { sweep_id: r.sweepId, total: r.total },
           undefined,
@@ -275,6 +456,8 @@ export class SweepAgent extends AIChatAgent<Env, AgentState> {
       }
       case "sweeps.get":
         return getSweepApi(db, call.id);
+      case "sweeps.acknowledge":
+        return acknowledgeSweepApi(db, call.id, call.ifMatch, now);
     }
   }
 
@@ -355,6 +538,166 @@ export class SweepAgent extends AIChatAgent<Env, AgentState> {
     return result;
   }
 
+  /**
+   * §7: a Keep's review date has come. kept -> unknown by the schedule
+   * actor, then a check under the current settings. Does nothing if the
+   * row is no longer kept with this review time: a later Keep scheduled
+   * its own review, and any other change ended the Keep.
+   */
+  async reviewKept(payload: {
+    hostnameId: number;
+    keptUntil: number;
+  }): Promise<void> {
+    const db = this.db;
+    const row = getHostname(db, payload.hostnameId);
+    if (
+      row === null ||
+      row.state !== "kept" ||
+      row.keptUntil !== payload.keptUntil
+    )
+      return;
+    const now = Date.now();
+    // A timer that fires a little early waits for the review time.
+    if (now < payload.keptUntil) {
+      await this.schedule(new Date(payload.keptUntil), "reviewKept", payload);
+      return;
+    }
+    const r = applyTransition(
+      db,
+      row.id,
+      "unknown",
+      "schedule",
+      { generation: row.generation, state: row.state, version: row.version },
+      { now, reason: "review-date" }
+    );
+    if (!r.ok) return;
+    this.syncState();
+    await this.requestCheck(row.id);
+  }
+
+  // ---- Releases (DESIGN §14). RPC for ReleaseWorkflow.
+
+  /**
+   * The inventory adapter (§8): `manual` until Milestone 5. Integration
+   * tests replace this on the instance to make the adapter fail.
+   */
+  inventory(): Inventory {
+    return manualInventory(this.db, () => Date.now());
+  }
+
+  /**
+   * §14: the grace period of an approval has passed. Does nothing if the
+   * row no longer has this approval (cancelled, or approved again with its
+   * own timer). A timer that fires a little early waits.
+   */
+  async releaseDue(payload: {
+    hostnameId: number;
+    releaseAfter: number;
+  }): Promise<void> {
+    const row = getHostname(this.db, payload.hostnameId);
+    if (
+      row === null ||
+      row.state !== "approved" ||
+      row.releaseAfter !== payload.releaseAfter
+    )
+      return;
+    if (Date.now() < payload.releaseAfter) {
+      await this.schedule(
+        new Date(payload.releaseAfter),
+        "releaseDue",
+        payload
+      );
+      return;
+    }
+    await this.startRelease(payload.hostnameId);
+  }
+
+  /**
+   * Starts a ReleaseWorkflow attempt for an approved row that is due, with
+   * no halted sweep (§14). The instance id names the row's generation, so
+   * a timer and reconcile starting the same attempt collide: that is
+   * "already running", logged and not raised.
+   */
+  async startRelease(hostnameId: number): Promise<StartReleaseResult> {
+    const db = this.db;
+    const row = getHostname(db, hostnameId);
+    const due = releaseDueNow(row, Date.now(), haltedSweepId(db) !== null);
+    if (due !== "due" || row === null)
+      return { status: due === "due" ? "not-approved" : due };
+    const generation = row.generation;
+    const instanceId = releaseInstanceId(this.name, hostnameId, generation);
+    try {
+      await this.runWorkflow<ReleaseParams>(
+        "RELEASE_WORKFLOW",
+        { hostnameId, generation },
+        { id: instanceId }
+      );
+      // A run that stops leaves the row releasing; reconcile finds it.
+      await this.ensureReconcileScheduled();
+      return { status: "started", generation, instanceId };
+    } catch (e) {
+      if (isAlreadyExistsError(e)) {
+        console.log("ReleaseWorkflow already running", {
+          hostnameId,
+          generation
+        });
+        return { status: "already-running", generation, instanceId };
+      }
+      console.error("ReleaseWorkflow did not start", {
+        hostnameId,
+        generation
+      });
+      return { status: "start-failed", generation, instanceId };
+    }
+  }
+
+  prepareRelease(hostnameId: number, generation: number) {
+    return prepareRelease(this.db, hostnameId, generation, Date.now());
+  }
+
+  recordFinalCheck(input: Omit<CheckRecordInput, "sweepId">) {
+    const r = recordFinalCheck(this.db, input, Date.now());
+    this.syncState();
+    return r;
+  }
+
+  releaseUpstream(hostnameId: number, generation: number) {
+    return releaseUpstream(this.db, this.inventory(), hostnameId, generation);
+  }
+
+  confirmGoneUpstream(hostnameId: number, generation: number) {
+    return confirmGoneUpstream(
+      this.db,
+      this.inventory(),
+      hostnameId,
+      generation
+    );
+  }
+
+  recordRelease(
+    hostnameId: number,
+    generation: number,
+    upstream: "released" | "already_gone"
+  ) {
+    const r = recordRelease(
+      this.db,
+      hostnameId,
+      generation,
+      upstream,
+      Date.now()
+    );
+    this.syncState();
+    return r;
+  }
+
+  async recordReleaseFailure(hostnameId: number, generation: number) {
+    const r = recordReleaseFailure(this.db, hostnameId, generation, Date.now());
+    this.syncState();
+    // §14: the next attempt comes from reconcile.
+    if (r.status === "retry") await this.ensureReconcileScheduled();
+    return r;
+  }
+
   /** Scheduled after a DNS error. Skipped if a newer check was requested since. */
   async retryCheck(payload: {
     hostnameId: number;
@@ -422,13 +765,55 @@ export class SweepAgent extends AIChatAgent<Env, AgentState> {
 
   /**
    * §14 reconcile, on a one-shot timer while work remains: stuck checks,
-   * then the running sweep. Reschedules itself until nothing is left.
+   * the running sweep, then releases. Reschedules itself until nothing is
+   * left.
    */
   async reconcile(): Promise<void> {
     await this.reconcileStuckChecks();
     const sweepId = runningSweepId(this.db);
     if (sweepId !== null) await this.pumpSweep(sweepId);
-    if (reconcileWorkRemains(this.db)) await this.ensureReconcileScheduled();
+    await this.reconcileReleases();
+    if (reconcileWorkRemains(this.db, Date.now()))
+      await this.ensureReconcileScheduled();
+  }
+
+  /**
+   * §14 reconcile for releases. First, approved rows past their grace
+   * period with no run (a lost timer, or a failed attempt): start one;
+   * a run already in flight is "already running". Then rows releasing for
+   * more than 10 minutes, whose run stopped: if the adapter confirms the
+   * hostname is gone, released (citing the final check); if not, back to
+   * approved with one more failure, which a later reconcile retries.
+   * In that order, so a row sent back here waits for the next reconcile.
+   */
+  async reconcileReleases(): Promise<ReconcileReleaseResult[]> {
+    const db = this.db;
+    const results: ReconcileReleaseResult[] = [];
+    for (const id of findDueApprovals(db, Date.now())) {
+      const r = await this.startRelease(id);
+      results.push({
+        id,
+        action: "start",
+        status: r.status,
+        ...("instanceId" in r ? { instanceId: r.instanceId } : {})
+      });
+    }
+    for (const s of findStuckReleasing(db, Date.now())) {
+      const gone = await confirmGoneUpstream(
+        db,
+        this.inventory(),
+        s.id,
+        s.generation
+      );
+      if (gone === null) continue;
+      const status = gone
+        ? recordRelease(db, s.id, s.generation, "confirmed_gone", Date.now())
+            .status
+        : recordReleaseFailure(db, s.id, s.generation, Date.now()).status;
+      results.push({ id: s.id, action: "confirm", status });
+    }
+    if (results.length > 0) this.syncState();
+    return results;
   }
 
   /** One future reconcile at a time. */
@@ -479,11 +864,36 @@ export class SweepAgent extends AIChatAgent<Env, AgentState> {
    * counted), then the model on pruned history with a step limit.
    */
   async onChatMessage(_onFinish: unknown, options?: OnChatMessageOptions) {
-    if (killSwitchOn(this.env.AI_KILL_SWITCH))
+    // One log line per turn: calls, reported tokens, neurons, budget used.
+    // No message content.
+    const usage = newTurnUsage();
+    let logged = false;
+    const logTurn = (outcome: string) => {
+      if (logged) return;
+      logged = true;
+      console.log(formatTurnLog(usage, outcome));
+    };
+    const seen = (b: BudgetStatus) => {
+      usage.budgetUsed = b.used;
+      usage.budget = b.budget;
+    };
+
+    if (killSwitchOn(this.env.AI_KILL_SWITCH)) {
+      logTurn("kill-switch");
       return fixedReply(KILL_SWITCH_REPLY, Date.now());
+    }
+    // The global daily budget: no model call, no turn counted.
+    const budget = await this.chatBudgetStatus();
+    seen(budget);
+    if (budget.exhausted) {
+      logTurn("budget-spent");
+      return fixedReply(BUDGET_REPLY, Date.now());
+    }
     const turn = consumeChatTurn(this.db, Date.now());
-    if (!turn.allowed)
+    if (!turn.allowed) {
+      logTurn("turn-limit");
       return fixedReply(turnLimitReply(turn.retryAfterMs), Date.now());
+    }
 
     const result = streamText({
       model: this.chatModel(),
@@ -502,6 +912,20 @@ export class SweepAgent extends AIChatAgent<Env, AgentState> {
       ),
       // §15: a malformed or unknown tool call is a step too.
       stopWhen: isStepCount(CHAT_MAX_STEPS),
+      // Each model call is charged to the global budget as it finishes.
+      onStepFinish: async (step) => {
+        const neurons = stepNeurons(step.usage);
+        const after = await this.chargeChat(neurons);
+        addCall(usage, step.usage, neurons);
+        if (after !== null) seen(after);
+      },
+      onFinish: () => logTurn("finished"),
+      onAbort: () => logTurn("aborted"),
+      onError: ({ error }) => {
+        // As the SDK's default onError does; then the turn's line.
+        console.error(error);
+        logTurn("error");
+      },
       abortSignal: options?.abortSignal
     });
 

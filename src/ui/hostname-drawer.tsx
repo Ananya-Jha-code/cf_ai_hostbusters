@@ -2,11 +2,25 @@
 // the latest check with the decisive finding first, the DNS evidence, the
 // check history with what changed, and the event timeline. Reloads when
 // the agent state's `change` moves. All values are plain React text.
+// Release controls (§7, §14): Approve, Cancel and Keep, each with the
+// row's ETag; the grace countdown; "Simulated" in manual mode.
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Button, Text } from "@cloudflare/kumo";
-import { ArrowsClockwiseIcon, XIcon } from "@phosphor-icons/react";
+import {
+  ArrowsClockwiseIcon,
+  CheckIcon,
+  PushPinIcon,
+  XIcon
+} from "@phosphor-icons/react";
 import type { CheckDiff } from "../core/check-diff";
-import type { Api, CheckView, EventView, HostnameDetail } from "./api";
+import {
+  ApiError,
+  type Api,
+  type CheckView,
+  type EventView,
+  type HostnameDetail,
+  type SettingsView
+} from "./api";
 import {
   changeLines,
   evidenceLines,
@@ -14,11 +28,17 @@ import {
   type ShownFinding
 } from "./detail";
 import { relativeTime, STATE_INFO } from "./format";
+import { approveBlocked, parseKeepDays, releaseStatus } from "./release";
 import { isSampleRef } from "../seed/sample";
 import { SampleNote } from "./sample-note";
 import { StateBadge } from "./state-badge";
 
-type Loaded = { row: HostnameDetail; checks: CheckView[]; events: EventView[] };
+type Loaded = {
+  row: HostnameDetail;
+  checks: CheckView[];
+  events: EventView[];
+  settings: SettingsView | null;
+};
 
 const DAY_MS = 86_400_000;
 
@@ -77,31 +97,39 @@ export function HostnameDrawer({
   api,
   id,
   change,
-  now,
+  now: pageNow,
+  halted,
   onClose
 }: {
   api: Api;
   id: number;
   change: number | undefined;
   now: number;
+  /** §14: a halted sweep is not acknowledged; approvals are paused. */
+  halted: boolean;
   onClose: () => void;
 }) {
   const [data, setData] = useState<Loaded | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [keepDays, setKeepDays] = useState("30");
+  const [busy, setBusy] = useState(false);
+  const [tick, setTick] = useState(() => Date.now());
   const closeRef = useRef<HTMLButtonElement>(null);
 
   const load = useCallback(async () => {
     try {
-      const [row, checks, events] = await Promise.all([
+      const [row, checks, events, settings] = await Promise.all([
         api.getHostname(id),
         api.getChecks(id),
-        api.getEvents(id)
+        api.getEvents(id),
+        api.getSettings()
       ]);
       setData({
         row: row.data,
         checks: checks.data.items,
-        events: events.data.items
+        events: events.data.items,
+        settings: settings.data.settings
       });
       setError(null);
     } catch (e) {
@@ -134,9 +162,47 @@ export function HostnameDrawer({
     }
   };
 
+  // A one-second clock while a grace period counts down.
+  const counting = data?.row.state === "approved";
+  useEffect(() => {
+    if (!counting) return;
+    const t = setInterval(() => setTick(Date.now()), 1000);
+    return () => clearInterval(t);
+  }, [counting]);
+  const now = counting ? Math.max(tick, pageNow) : pageNow;
+
+  /** A release action with the row's ETag; a 412 shows the latest row. */
+  const act = async (run: (etag: string) => Promise<unknown>, done: string) => {
+    if (!data) return;
+    setBusy(true);
+    setMessage(null);
+    try {
+      await run(data.row.etag);
+      setMessage(done);
+    } catch (e) {
+      setMessage(
+        e instanceof ApiError && e.status === 412
+          ? "This hostname changed since it was shown. Showing the latest; check it and try again."
+          : e instanceof Error
+            ? e.message
+            : "That did not work."
+      );
+    } finally {
+      setBusy(false);
+      await load();
+    }
+  };
+
   const row = data?.row;
   const latest = row?.latest_check ?? null;
   const findings = splitFindings(latest?.findings);
+  const status = row
+    ? releaseStatus(row, now, data?.settings ?? null)
+    : { lines: [], demo: false };
+  const blocked = row ? approveBlocked(row.state, halted) : "hidden";
+  const days = parseKeepDays(keepDays);
+  const canKeep =
+    row !== undefined && row.state !== "releasing" && row.state !== "released";
 
   return (
     <div className="fixed inset-0 z-40 flex justify-end">
@@ -209,6 +275,83 @@ export function HostnameDrawer({
                   </Text>
                 )}
               </div>
+
+              <Section title="Release">
+                {status.lines.map((l) => (
+                  <div key={l}>
+                    <Text size="sm">{l}</Text>
+                  </div>
+                ))}
+                {status.demo && (
+                  <span className="inline-block rounded border border-kumo-line px-1.5 py-0.5 text-[10px] uppercase tracking-wide text-kumo-subtle">
+                    Demo timing
+                  </span>
+                )}
+                <div className="flex flex-wrap items-center gap-2">
+                  {blocked === null && (
+                    <Button
+                      variant="primary"
+                      size="sm"
+                      icon={<CheckIcon size={14} />}
+                      disabled={busy}
+                      onClick={() =>
+                        act(
+                          (etag) => api.approveRelease(id, etag),
+                          "Approved. The grace period has started."
+                        )
+                      }
+                    >
+                      Approve release
+                    </Button>
+                  )}
+                  {row.state === "approved" && (
+                    <Button
+                      variant="secondary"
+                      size="sm"
+                      disabled={busy}
+                      onClick={() =>
+                        act(
+                          (etag) => api.cancelRelease(id, etag),
+                          "Approval cancelled."
+                        )
+                      }
+                    >
+                      Cancel approval
+                    </Button>
+                  )}
+                  {canKeep && (
+                    <span className="flex items-center gap-2">
+                      <input
+                        aria-label="Keep for days"
+                        inputMode="numeric"
+                        value={keepDays}
+                        onChange={(e) => setKeepDays(e.target.value)}
+                        className="w-16 rounded border border-kumo-line bg-kumo-base px-2 py-1 text-xs"
+                      />
+                      <Button
+                        variant="secondary"
+                        size="sm"
+                        icon={<PushPinIcon size={14} />}
+                        disabled={busy || days === null}
+                        onClick={() =>
+                          days !== null &&
+                          act(
+                            (etag) => api.keep(id, etag, days),
+                            `Kept for ${days} days.`
+                          )
+                        }
+                      >
+                        Keep (days)
+                      </Button>
+                    </span>
+                  )}
+                </div>
+                {blocked !== null && blocked !== "hidden" && (
+                  <Text size="xs" variant="secondary">
+                    {blocked}
+                  </Text>
+                )}
+              </Section>
 
               <Section title="Findings">
                 {latest === null ? (

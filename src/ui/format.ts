@@ -62,7 +62,8 @@ export const STATE_INFO: Record<
   released: {
     label: "released",
     tone: "neutral",
-    explain: "Released: the custom hostname registration was removed."
+    explain:
+      "Released after a fresh check. In manual mode this is simulated: only HostBusters' own records changed."
   },
   kept: {
     label: "kept",

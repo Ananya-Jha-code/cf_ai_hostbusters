@@ -91,6 +91,12 @@ export const test = base.extend<Fixtures & { allowed: RegExp[] }>({
 export { expect };
 
 /** Opens the app as a new visitor; resolves once the WebSocket is open. */
+/**
+ * HB_E2E_SKIP_CHAT=1 skips the steps that send chat messages, so a live
+ * run spends no Workers AI neurons (the Free plan has 10,000 a day).
+ */
+export const SKIP_CHAT = process.env.HB_E2E_SKIP_CHAT === "1";
+
 export async function openApp(page: Page): Promise<{ visitorId: string }> {
   const session = page.waitForResponse((r) =>
     r.url().endsWith("/api/v1/session")

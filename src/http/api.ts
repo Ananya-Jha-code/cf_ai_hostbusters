@@ -65,8 +65,33 @@ export function createApiHandlers(env: Env): EdgeDeps["handlers"] {
     },
     "hostnames.check": (ctx) =>
       call(ctx, { route: "hostnames.check", id: id(ctx) }),
+    "hostnames.approve": (ctx) =>
+      call(ctx, {
+        route: "hostnames.approve",
+        id: id(ctx),
+        ifMatch: header(ctx, "if-match")
+      }),
+    "hostnames.cancel": (ctx) =>
+      call(ctx, {
+        route: "hostnames.cancel",
+        id: id(ctx),
+        ifMatch: header(ctx, "if-match")
+      }),
+    "hostnames.keep": (ctx) =>
+      call(ctx, {
+        route: "hostnames.keep",
+        id: id(ctx),
+        ifMatch: header(ctx, "if-match"),
+        body: ctx.body
+      }),
     "sweeps.start": (ctx) => call(ctx, { route: "sweeps.start" }),
-    "sweeps.get": (ctx) => call(ctx, { route: "sweeps.get", id: id(ctx) })
+    "sweeps.get": (ctx) => call(ctx, { route: "sweeps.get", id: id(ctx) }),
+    "sweeps.acknowledge": (ctx) =>
+      call(ctx, {
+        route: "sweeps.acknowledge",
+        id: id(ctx),
+        ifMatch: header(ctx, "if-match")
+      })
   };
 }
 

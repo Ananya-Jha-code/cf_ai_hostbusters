@@ -18,12 +18,14 @@
 
 import { z } from "zod";
 import { CHECK_STUCK_AFTER_MS } from "../config/limits";
+import { routingFlipped } from "../core/breaker";
 import { selectStuckChecks } from "../core/check-plan";
 import { CLOUDFLARE_RANGES } from "../core/cloudflare-ranges";
 import { dnsErrorFindings, evaluate } from "../core/findings";
 import type { State } from "../core/transition";
 import type { CollectResult } from "../dns/evidence";
 import type { Db } from "./db";
+import { noteRoutingFlipWithin } from "./sweeps";
 import {
   applyTransitionWithin,
   getHostname,
@@ -69,7 +71,9 @@ export function recordCheck(
 export function recordCheckWithin(
   db: Db,
   input: CheckRecordInput,
-  now: number
+  now: number,
+  /** The event reason for a state change; ReleaseWorkflow's final check says so. */
+  reason = "check"
 ): RecordOutcome {
   // 1. The evidence must belong to the check now current.
   const row = getHostname(db, input.hostnameId);
@@ -173,7 +177,7 @@ export function recordCheckWithin(
   if (nextClass !== null) {
     const result = applyTransitionWithin(db, row.id, nextClass, "system", row, {
       now,
-      reason: "check",
+      reason,
       checkId
     });
     if (result.ok) {
@@ -188,6 +192,15 @@ export function recordCheckWithin(
         `check transition failed: ${result.error}: ${result.detail}`
       );
     }
+  }
+
+  // §14 circuit breaker: a check for a sweep's item that moved routing
+  // from yes to no counts toward halting that sweep, in this transaction.
+  if (
+    input.sweepId !== null &&
+    routingFlipped(row.routesToUs, checkRow.routesToUs)
+  ) {
+    noteRoutingFlipWithin(db, input.sweepId, row.id, now);
   }
 
   // 6.

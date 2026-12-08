@@ -15,6 +15,8 @@ function wait(ms: number): string {
   return `about ${Math.round(minutes / 60)} hours`;
 }
 
+export { BUDGET_REPLY } from "../core/budget";
+
 export function turnLimitReply(retryAfterMs: number): string {
   const [hour, day] = CHAT_TURN_LIMITS;
   return `Chat limit reached (${hour.max} messages an hour, ${day.max} a day). Try again in ${wait(retryAfterMs)}. Sweeps, the hostname table and the REST API still work.`;

@@ -12,6 +12,7 @@ import {
 import type { Cursor } from "../core/cursor";
 import { encodeCursor } from "../core/cursor";
 import { rateLimit } from "../core/rate-limit";
+import { isReleasable, keptUntil, releaseAfter } from "../core/release";
 import { CustomerStatusSchema } from "../core/schemas";
 import { validateSettings, type Settings } from "../core/settings";
 import { settingsChangeAllowed, type State } from "../core/transition";
@@ -20,18 +21,19 @@ import {
   hostnameEtag,
   IF_MATCH_SYNTAX_DETAIL,
   ifNoneMatchHits,
-  settingsEtag
+  settingsEtag,
+  sweepEtag
 } from "../http/etag";
 import type { ProblemSlug } from "../http/problem";
 import type { Db } from "./db";
 import { CustomerRef, importHostnames } from "./import";
 import {
   applyTransitionWithin,
+  changeCustomerWithin,
   getHostname,
   getSettings,
   listHostnames,
   putSettings,
-  updateCustomerWithin,
   type CustomerPatch
 } from "./repo";
 import {
@@ -40,7 +42,13 @@ import {
   parseCheckRow,
   parseEventRow
 } from "./rows";
-import { closeSweepWithin, getSweep, runningSweepId } from "./sweeps";
+import {
+  acknowledgeSweepWithin,
+  closeSweepWithin,
+  getSweep,
+  haltedSweepId,
+  runningSweepId
+} from "./sweeps";
 import {
   checkView,
   eventView,
@@ -64,8 +72,17 @@ export type ApiCall =
   | { route: "hostnames.checks"; id: number; limit: number; after?: Cursor }
   | { route: "hostnames.events"; id: number; limit: number; after?: Cursor }
   | { route: "hostnames.check"; id: number }
+  | { route: "hostnames.approve"; id: number; ifMatch: string | null }
+  | { route: "hostnames.cancel"; id: number; ifMatch: string | null }
+  | {
+      route: "hostnames.keep";
+      id: number;
+      ifMatch: string | null;
+      body: unknown;
+    }
   | { route: "sweeps.start" }
-  | { route: "sweeps.get"; id: number };
+  | { route: "sweeps.get"; id: number }
+  | { route: "sweeps.acknowledge"; id: number; ifMatch: string | null };
 
 export type FieldError = { field: string; code: string; detail?: string };
 
@@ -206,18 +223,32 @@ function sameSettings(a: Settings, b: Settings): boolean {
 
 // ----------------------------------------------------------------- hostnames
 
-export function importApi(db: Db, body: unknown, now: number): ApiReply {
+/**
+ * POST /hostnames:import. `cancelledApprovals`: rows whose approval a
+ * status change cancelled (§7); the caller requests a check for each.
+ */
+export function importApi(
+  db: Db,
+  body: unknown,
+  now: number
+): { reply: ApiReply; cancelledApprovals: number[] } {
   const r = importHostnames(db, body, "user", now);
   if (!r.ok) {
     const detail =
       r.error === "too-many-rows"
         ? "at most 200 rows"
         : "the body must be a list of rows";
-    return fail(400, "invalid-request", detail, {
-      errors: [{ field: "", code: r.error }]
-    });
+    return {
+      reply: fail(400, "invalid-request", detail, {
+        errors: [{ field: "", code: r.error }]
+      }),
+      cancelledApprovals: []
+    };
   }
-  return json({
+  const cancelledApprovals = r.results.flatMap((x) =>
+    x.ok && x.cancelledApproval === true ? [x.id] : []
+  );
+  const reply = json({
     results: r.results.map((x) =>
       x.ok
         ? { index: x.index, outcome: x.outcome, id: x.id, hostname: x.hostname }
@@ -229,6 +260,7 @@ export function importApi(db: Db, body: unknown, now: number): ApiReply {
     ),
     counts: r.counts
   });
+  return { reply, cancelledApprovals };
 }
 
 export function listApi(
@@ -277,14 +309,31 @@ const PatchBody = z
     }
   );
 
-/** PATCH /hostnames/{id}: If-Match against "<id>.<version>.<latestCheckId>", in the write's transaction. */
+/**
+ * PATCH /hostnames/{id}: If-Match against "<id>.<version>.<latestCheckId>",
+ * in the write's transaction. A changed customer status on an `approved`
+ * row first cancels the approval back to `approved_from` (§7, reason
+ * customer-status-changed, citing the latest check); `cancelled` tells
+ * the caller to request a check. A `releasing` row is refused.
+ */
 export function patchHostnameApi(
   db: Db,
   id: number,
   ifMatch: string | null,
   body: unknown,
   now: number
-): ApiReply {
+): { reply: ApiReply; cancelled: boolean } {
+  const result = patchWithin(db, id, ifMatch, body, now);
+  return "reply" in result ? result : { reply: result, cancelled: false };
+}
+
+function patchWithin(
+  db: Db,
+  id: number,
+  ifMatch: string | null,
+  body: unknown,
+  now: number
+): ApiReply | { reply: ApiReply; cancelled: boolean } {
   const parsed = PatchBody.safeParse(body);
   if (!parsed.success) {
     return fail(400, "invalid-request", "the body is not valid", {
@@ -301,6 +350,11 @@ export function patchHostnameApi(
     if (row.state === "released")
       return fail(409, "conflict", "the hostname is released", {
         reason: "released"
+      });
+    // §10: a release in flight owns its row.
+    if (row.state === "releasing")
+      return fail(409, "conflict", "a release is in progress", {
+        reason: "release-in-progress"
       });
     const pre = checkIfMatch(
       ifMatch,
@@ -328,14 +382,195 @@ export function patchHostnameApi(
     }
     const current = Object.keys(patch).length === 0 ? row : null;
     let updated = current;
+    let cancelled = false;
     if (updated === null) {
-      const r = updateCustomerWithin(db, id, row.version, patch, now);
+      // §7: a status change cancels an approval made for the old status.
+      const r = changeCustomerWithin(db, id, row.version, patch, now);
       if (!r.ok)
         return fail(412, "precondition-failed", "the hostname has changed");
       updated = r.row;
+      cancelled = r.cancelledApproval;
     }
     const view = hostnameView(updated, latestCheckId(db, id));
-    return json(view, view.etag);
+    return { reply: json(view, view.etag), cancelled };
+  });
+}
+
+// ------------------------------------------------- release approval and keep
+
+type HostnameRowValue = NonNullable<ReturnType<typeof getHostname>>;
+
+/**
+ * The common start of approve, cancel and keep, inside the write's
+ * transaction: the row (404) and If-Match against its ETag (428, 400,
+ * 412). Returns the row and its latest check id, or the reply to send.
+ */
+function rowForWrite(
+  db: Db,
+  id: number,
+  ifMatch: string | null
+): { row: HostnameRowValue; checkId: number | null } | ApiReply {
+  const row = getHostname(db, id);
+  if (row === null) return notFound();
+  const checkId = latestCheckId(db, id);
+  const pre = checkIfMatch(ifMatch, hostnameEtag(row.id, row.version, checkId));
+  if (pre === "precondition-required")
+    return fail(428, "precondition-required", "If-Match is required");
+  if (pre === "invalid")
+    return fail(400, "invalid-request", IF_MATCH_SYNTAX_DETAIL);
+  if (pre === "precondition-failed")
+    return fail(412, "precondition-failed", "the hostname has changed");
+  return { row, checkId };
+}
+
+const expectedOf = (row: HostnameRowValue) => ({
+  generation: row.generation,
+  state: row.state,
+  version: row.version
+});
+
+/** A refused transition: stale is 412 (the row moved under us), the rest 409. */
+function transitionFailed(error: string, detail: string): ApiReply {
+  return error === "stale"
+    ? fail(412, "precondition-failed", "the hostname has changed")
+    : fail(409, "invalid-transition", detail);
+}
+
+function rowReply(db: Db, row: HostnameRowValue): ApiReply {
+  const view = hostnameView(row, latestCheckId(db, row.id));
+  return json(view, view.etag);
+}
+
+/**
+ * §7, §11: PUT /hostnames/{id}/release-approval. Only a releasable class
+ * (never drifted, §16.3), never while a sweep is halted (§14), and the
+ * approval cites the latest check: the evidence behind the ETag the user
+ * sent. `release_after` is now plus the grace period (§14).
+ */
+export function approveReleaseApi(
+  db: Db,
+  id: number,
+  ifMatch: string | null,
+  now: number
+): ApiReply {
+  return db.transaction(() => {
+    const w = rowForWrite(db, id, ifMatch);
+    if ("kind" in w) return w;
+    const { row, checkId } = w;
+    const halted = haltedSweepId(db);
+    if (halted !== null)
+      return fail(
+        409,
+        "sweep-halted",
+        "a sweep was halted by the circuit breaker; acknowledge it first",
+        { sweep_id: halted }
+      );
+    const settings = getSettings(db);
+    if (settings === null)
+      return fail(409, "conflict", "save settings first", {
+        reason: "no-settings"
+      });
+    if (!isReleasable(row.state) || checkId === null)
+      return fail(
+        409,
+        "invalid-transition",
+        row.state === "drifted"
+          ? "a drifted hostname is never releasable"
+          : `a ${row.state} hostname cannot be approved for release`
+      );
+    const r = applyTransitionWithin(
+      db,
+      id,
+      "approved",
+      "user",
+      expectedOf(row),
+      {
+        now,
+        reason: "approved",
+        checkId,
+        releaseAfter: releaseAfter(now, settings, row.state)
+      }
+    );
+    if (!r.ok) return transitionFailed(r.error, r.detail);
+    return rowReply(db, r.row);
+  });
+}
+
+/** §7, §11: DELETE /hostnames/{id}/release-approval. Back to exactly `approved_from`. Allowed while a sweep is halted. */
+export function cancelReleaseApi(
+  db: Db,
+  id: number,
+  ifMatch: string | null,
+  now: number
+): ApiReply {
+  return db.transaction(() => {
+    const w = rowForWrite(db, id, ifMatch);
+    if ("kind" in w) return w;
+    const { row } = w;
+    if (row.state !== "approved" || row.approvedFrom === null)
+      return fail(
+        409,
+        "invalid-transition",
+        `a ${row.state} hostname has no approval to cancel`
+      );
+    const r = applyTransitionWithin(
+      db,
+      id,
+      row.approvedFrom,
+      "user",
+      expectedOf(row),
+      { now, reason: "cancelled" }
+    );
+    if (!r.ok) return transitionFailed(r.error, r.detail);
+    return rowReply(db, r.row);
+  });
+}
+
+const KeepBody = z.strictObject({ days: z.unknown() });
+
+/**
+ * §7, §11: PUT /hostnames/{id}/keep with `{ days }`, 1 to 365. The review
+ * time (now plus that many days) is stored on the row and on the event,
+ * and returned. Allowed while a sweep is halted. `keptUntil` tells the
+ * caller when to schedule the review.
+ */
+export function keepHostnameApi(
+  db: Db,
+  id: number,
+  ifMatch: string | null,
+  body: unknown,
+  now: number
+): { reply: ApiReply; keptUntil: number | null } {
+  const refused = (reply: ApiReply) => ({ reply, keptUntil: null });
+  const parsed = KeepBody.safeParse(body);
+  const until = parsed.success ? keptUntil(parsed.data.days, now) : null;
+  if (until === null || !until.ok) {
+    return refused(
+      fail(400, "invalid-request", "the body is not valid", {
+        errors: [
+          {
+            field: parsed.success ? "days" : "",
+            code: "invalid",
+            detail:
+              until !== null && !until.ok
+                ? until.detail
+                : 'the body must be { "days": 1 to 365 }'
+          }
+        ]
+      })
+    );
+  }
+  return db.transaction(() => {
+    const w = rowForWrite(db, id, ifMatch);
+    if ("kind" in w) return refused(w);
+    const { row } = w;
+    const r = applyTransitionWithin(db, id, "kept", "user", expectedOf(row), {
+      now,
+      reason: "kept",
+      keptUntil: until.keptUntil
+    });
+    if (!r.ok) return refused(transitionFailed(r.error, r.detail));
+    return { reply: rowReply(db, r.row), keptUntil: until.keptUntil };
   });
 }
 
@@ -395,7 +630,41 @@ export function eventsApi(
 
 export function getSweepApi(db: Db, id: number): ApiReply {
   const s = getSweep(db, id);
-  return s === null ? notFound() : json(sweepView(s));
+  return s === null
+    ? notFound()
+    : json(sweepView(s), sweepEtag(s.id, s.etagSeq));
+}
+
+/**
+ * §14: POST /sweeps/{id}/acknowledge. If-Match against
+ * "sweep.<id>.<etagSeq>", in the write's transaction, so an operator
+ * acknowledges only the halt they saw.
+ */
+export function acknowledgeSweepApi(
+  db: Db,
+  id: number,
+  ifMatch: string | null,
+  now: number
+): ApiReply {
+  return db.transaction(() => {
+    const s = getSweep(db, id);
+    if (s === null) return notFound();
+    const pre = checkIfMatch(ifMatch, sweepEtag(s.id, s.etagSeq));
+    if (pre === "precondition-required")
+      return fail(428, "precondition-required", "If-Match is required");
+    if (pre === "invalid")
+      return fail(400, "invalid-request", IF_MATCH_SYNTAX_DETAIL);
+    if (pre === "precondition-failed")
+      return fail(412, "precondition-failed", "the sweep has changed");
+    const r = acknowledgeSweepWithin(db, id, now);
+    if (r.status === "not-found") return notFound();
+    if (r.status === "not-halted")
+      return fail(409, "conflict", "the sweep is not halted", {
+        reason: "not-halted"
+      });
+    const after = getSweep(db, id)!;
+    return json(sweepView(after), sweepEtag(after.id, after.etagSeq));
+  });
 }
 
 // --------------------------------------------------------------- rate limits

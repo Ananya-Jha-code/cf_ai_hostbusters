@@ -464,3 +464,38 @@ cd spikes/pool && npm install && npx vitest run
 - The real app's `vite.config.ts` plugins (`react`, `tailwindcss`, `cloudflare`) in the test config. The spike uses only `agents/vite`, which is what the Worker code needs.
 - Production behaviour of anything here. These are Miniflare results.
 - WebSocket and `@callable` calls over the browser protocol. Only DO RPC was used.
+
+## Chat cost on the Workers Free plan (F1, F2)
+
+The Free plan gives 10,000 neurons a day for all Workers AI use, reset at 00:00 UTC. Llama 3.3 70B fp8-fast costs 26,668 neurons per million input tokens and 204,805 per million output tokens (`CHAT_MODEL_NEURONS_PER_M`, `src/core/neurons.ts`).
+
+**How it was measured.** No eval transcript recorded token usage, and the day's neurons were already spent, so this is a measurement of what is sent, not of what Workers AI billed. `tests/integration/chat-cost.test.ts` runs one chat over the six sample rows with realistic DNS evidence, five typical turns in a row (so history builds up), with a scripted model in place of Llama 3.3. It captures every model call's prompt and measures, in characters, the system prompt, the tool definitions, and the messages (history, the new question, tool calls and tool results). Answers have the lengths Llama 3.3 gave in the step 15 eval (`system.v2-guards`, 29 turns: median 169 characters, longest 261). Tokens are estimated at 4 characters each, as §15's budget does; Llama's chat template and Workers AI's tool formatting add some more, so real counts are somewhat higher. Run it with `npx vitest run --config vitest.workers.config.ts tests/integration/chat-cost.test.ts --silent=false`.
+
+**F1, before any change** (`CHAT_MAX_OUTPUT_TOKENS` 1,024, history 20 messages and 12,000 characters, tool results 6,000 characters, 5 model calls a turn):
+
+| Turn                                        | Model calls | System (tokens, per call) | Tools (per call) | Messages (all calls) | Tool results (all calls) | Input tokens | Output tokens | Neurons |
+| ------------------------------------------- | ----------- | ------------------------- | ---------------- | -------------------- | ------------------------ | ------------ | ------------- | ------- |
+| Introduce yourself                          | 1           | 817                       | 822              | 12                   | 0                        | 1,650        | 43            | 53      |
+| Why is dns.google captive?                  | 2           | 817                       | 822              | 174                  | 277                      | 3,727        | 70            | 114     |
+| List the hostnames.                         | 2           | 817                       | 822              | 315                  | 211                      | 3,801        | 59            | 113     |
+| Which hostnames should we release, and why? | 4           | 817                       | 822              | 1,030                | 1,367                    | 8,948        | 107           | 261     |
+| What does APEX_IPS_MATCH mean?              | 2           | 817                       | 822              | 642                  | 51                       | 3,969        | 58            | 118     |
+
+Five turns: 658 neurons, a mean of 132 a turn, so roughly 75 typical turns a day if nothing else used Workers AI.
+
+- Every model call sends the system prompt and the tool definitions again: about 1,640 tokens, 44 neurons a call. A turn with a tool call makes two calls, so this fixed part is most of a typical turn.
+- Output is cheap in typical turns (43 to 107 tokens), but it is 7.7 times dearer per token than input, so the output cap matters for the worst case, not the typical one.
+- Tool results and history grow within a turn: each later call carries the earlier calls' tool results.
+
+**F2, after the caps** (history: the new message and the 3 turns before it, at most 4,000 characters, the full history still stored; tool results at most 3,000 characters; at most 4 model calls, so 3 tool round trips and an answer; at most 400 output tokens a call). The prompt is unchanged (`system.v2`).
+
+|                                                                                                                      | Before                                                          | After                                                         |
+| -------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------- | ------------------------------------------------------------- |
+| Five typical turns                                                                                                   | 658 neurons (mean 132)                                          | 655 neurons (mean 131)                                        |
+| "What does APEX_IPS_MATCH mean?" (fifth turn, longest history)                                                       | 3,969 input tokens                                              | 3,848 input tokens                                            |
+| Heavy turn: 60 more rows, six earlier turns with 2,400-character answers, a model that keeps calling different tools | 5 calls, 27,759 input and 654 output tokens, 874 neurons        | 4 calls, 13,372 input and 54 output tokens, 368 neurons       |
+| Worst case from the limits (every call at its caps)                                                                  | about 38,000 input and 5,100 output tokens, about 2,070 neurons | about 15,000 input and 1,600 output tokens, about 730 neurons |
+
+- Typical turns barely change: they were already under every cap. The caps bound the expensive turns, which is what keeps one visitor from spending a day's neurons in a few turns.
+- The heavy turn under the new limits ends on the step limit with no answer (the fourth call is a tool call), so its output is smaller than it would be with an answer; the UI shows "This answer didn't finish". In the step 15 eval no turn needed more than 3 tool calls except the repeat loops the repeat guard now stops.
+- What would cut typical turns is the fixed 1,640 tokens a call: trimming the system prompt or the tool descriptions. That is a prompt change, so a new prompt version and an eval rerun, which spends neurons; not done here.

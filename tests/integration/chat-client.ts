@@ -29,14 +29,32 @@ export type ChatClient = {
   close(): void;
 };
 
-export async function openChat(): Promise<ChatClient> {
-  const s = await exports.default.fetch(`${BASE}/api/v1/session`);
+/**
+ * A documentation-range IPv6 address of its own: the per-IP limits (§17)
+ * are shared by every test file in this Miniflare, so each chat client
+ * comes from a different IP unless a test names one.
+ */
+function randomIp(): string {
+  const b = crypto.getRandomValues(new Uint16Array(4));
+  return `2001:db8::${[...b].map((n) => n.toString(16)).join(":")}`;
+}
+
+/** `ip`: the CF-Connecting-IP the connection comes from (§17 chat limit). */
+export async function openChat(
+  options: { ip?: string } = {}
+): Promise<ChatClient> {
+  const ipHeader: Record<string, string> = {
+    "cf-connecting-ip": options.ip ?? randomIp()
+  };
+  const s = await exports.default.fetch(`${BASE}/api/v1/session`, {
+    headers: ipHeader
+  });
   const { visitor_id: visitorId } = (await s.json()) as { visitor_id: string };
   const cookie = s.headers.get("set-cookie")!.split(";")[0];
 
   const res = await exports.default.fetch(
     `${BASE}/agents/sweep-agent/${visitorId}`,
-    { headers: { upgrade: "websocket", origin: BASE, cookie } }
+    { headers: { upgrade: "websocket", origin: BASE, cookie, ...ipHeader } }
   );
   if (res.status !== 101) throw new Error(`upgrade failed: ${res.status}`);
   const ws = res.webSocket!;

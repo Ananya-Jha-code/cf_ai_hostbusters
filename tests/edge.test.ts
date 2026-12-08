@@ -1,12 +1,26 @@
 // The request pipeline (DESIGN §9, §11, §17 "forged client"), with a fake
-// agent router and fake handlers. Order: route, Origin, secret, visitor,
-// body, params, handler.
+// agent router, fake handlers and a fake rate limiter. Order: the per-IP
+// limit, route, Origin, secret, visitor, body, params, handler.
 import { describe, expect, it, vi } from "vitest";
 import { newVisitorId, signVisitor, VISITOR_COOKIE } from "../src/http/cookie";
 import { handleEdge, type ApiHandler, type EdgeDeps } from "../src/http/edge";
+import { resetLimiterWarnings, type IpRateLimiter } from "../src/http/ip-limit";
 
 const SECRET = "test-secret-0123456789abcdef0123456789abcdef";
-const ENV = { COOKIE_SECRET: SECRET };
+
+/** A fake Rate Limiting binding: records keys, allows while `allow` says so. */
+function limiter(allow: (key: string) => boolean = () => true) {
+  const keys: string[] = [];
+  const binding: IpRateLimiter = {
+    limit: async ({ key }) => {
+      keys.push(key);
+      return { success: allow(key) };
+    }
+  };
+  return { binding, keys };
+}
+
+const ENV = { COOKIE_SECRET: SECRET, API_RATE_LIMITER: limiter().binding };
 const BASE = "https://app.example-host.dev";
 
 async function cookieFor(id = newVisitorId()) {
@@ -53,7 +67,11 @@ async function problemOf(r: Response) {
 
 describe("configuration", () => {
   it("a missing or short COOKIE_SECRET is 500 everywhere, and no cookie is issued", async () => {
-    for (const env of [{}, { COOKIE_SECRET: "short" }]) {
+    const API_RATE_LIMITER = limiter().binding;
+    for (const env of [
+      { API_RATE_LIMITER },
+      { COOKIE_SECRET: "short", API_RATE_LIMITER }
+    ]) {
       for (const r of [
         req("GET", "/api/v1/session"),
         req("GET", "/agents/sweep-agent/vX")
@@ -66,6 +84,101 @@ describe("configuration", () => {
         });
       }
     }
+  });
+});
+
+describe("per-IP limit on /api/* (§17)", () => {
+  it("over the limit: 429 rate-limited (RFC 9457) with Retry-After, no visitor, no handler", async () => {
+    const handler = vi.fn(ok);
+    const { binding } = limiter(() => false);
+    const res = await handleEdge(
+      req("POST", "/api/v1/sweeps", {
+        origin: BASE,
+        headers: { "cf-connecting-ip": "198.51.100.7" }
+      }),
+      { COOKIE_SECRET: SECRET, API_RATE_LIMITER: binding },
+      deps({ "sweeps.start": handler })
+    );
+    expect(res.status).toBe(429);
+    expect(res.headers.get("retry-after")).toBe("60");
+    expect(res.headers.get("set-cookie")).toBeNull();
+    expect(await problemOf(res)).toMatchObject({
+      type: "/problems/rate-limited",
+      status: 429
+    });
+    expect(handler).not.toHaveBeenCalled();
+  });
+
+  it("keyed by CF-Connecting-IP; without it, one shared key", async () => {
+    const { binding, keys } = limiter();
+    const env = { COOKIE_SECRET: SECRET, API_RATE_LIMITER: binding };
+    await handleEdge(
+      req("GET", "/api/v1/session", {
+        headers: { "cf-connecting-ip": " 2001:db8::1 " }
+      }),
+      env,
+      deps()
+    );
+    await handleEdge(req("GET", "/api/v1/session"), env, deps());
+    expect(keys).toEqual(["2001:db8::1", "unknown"]);
+  });
+
+  it("counted before routing: probing unknown paths is limited too", async () => {
+    const { binding, keys } = limiter(() => false);
+    const res = await handleEdge(
+      req("GET", "/api/v1/nothing-here"),
+      { COOKIE_SECRET: SECRET, API_RATE_LIMITER: binding },
+      deps()
+    );
+    expect(res.status).toBe(429);
+    expect(keys).toHaveLength(1);
+  });
+
+  it("a missing binding (Workers Free plan): requests are served, and a warning is logged once", async () => {
+    resetLimiterWarnings();
+    const warn = vi.spyOn(console, "warn").mockImplementation(() => {});
+    const handler = vi.fn(ok);
+    const c = await cookieFor();
+    for (let i = 0; i < 3; i++) {
+      const res = await handleEdge(
+        req("POST", "/api/v1/sweeps", { origin: BASE, cookie: c.header }),
+        { COOKIE_SECRET: SECRET },
+        deps({ "sweeps.start": handler })
+      );
+      expect(res.status).toBe(200);
+    }
+    expect(handler).toHaveBeenCalledTimes(3);
+    expect(warn).toHaveBeenCalledTimes(1);
+    expect(warn.mock.calls[0][0]).toMatch(
+      /API_RATE_LIMITER is missing: per-IP limits are off/
+    );
+    warn.mockRestore();
+  });
+
+  it("with the binding, the same request is limited", async () => {
+    const c = await cookieFor();
+    const res = await handleEdge(
+      req("POST", "/api/v1/sweeps", { origin: BASE, cookie: c.header }),
+      { COOKIE_SECRET: SECRET, API_RATE_LIMITER: limiter(() => false).binding },
+      deps({ "sweeps.start": ok })
+    );
+    expect(res.status).toBe(429);
+  });
+
+  it("/agents/* is not counted here: chat turns are limited in the agent", async () => {
+    const { binding, keys } = limiter(() => false);
+    const c = await cookieFor();
+    const res = await handleEdge(
+      req("GET", `/agents/sweep-agent/${c.id}`, {
+        cookie: c.header,
+        origin: BASE,
+        headers: { upgrade: "websocket" }
+      }),
+      { COOKIE_SECRET: SECRET, API_RATE_LIMITER: binding },
+      deps()
+    );
+    expect(res.status).toBe(200);
+    expect(keys).toEqual([]);
   });
 });
 
@@ -172,18 +285,38 @@ describe("routes, bodies and params", () => {
     expect(na.headers.get("allow")).toBe("POST");
   });
 
-  it("M4 routes are not registered yet", async () => {
-    for (const path of [
-      "/api/v1/hostnames/1/release-approval",
-      "/api/v1/hostnames/1/keep"
-    ]) {
+  it("the Milestone 4 routes reach their handlers", async () => {
+    const c = await cookieFor();
+    for (const [method, path, name, body] of [
+      ["PUT", "/api/v1/hostnames/1/release-approval", "hostnames.approve"],
+      ["DELETE", "/api/v1/hostnames/1/release-approval", "hostnames.cancel"],
+      ["PUT", "/api/v1/hostnames/1/keep", "hostnames.keep", '{"days":7}'],
+      ["POST", "/api/v1/sweeps/1/acknowledge", "sweeps.acknowledge"]
+    ] as const) {
       const res = await handleEdge(
-        req("PUT", path, { origin: BASE, body: "{}" }),
+        req(method, path, { origin: BASE, cookie: c.header, body }),
         ENV,
-        deps()
+        deps({ [name]: ok })
       );
-      expect(res.status).toBe(404);
+      expect(res.status, `${method} ${path}`).toBe(200);
+      expect(await res.json()).toMatchObject({
+        params: { id: "1" },
+        body: body === undefined ? null : { days: 7 }
+      });
     }
+  });
+
+  it("keep takes a JSON body; approve, cancel and acknowledge do not", async () => {
+    const c = await cookieFor();
+    const res = await handleEdge(
+      req("PUT", "/api/v1/hostnames/1/keep", {
+        origin: BASE,
+        cookie: c.header
+      }),
+      ENV,
+      deps({ "hostnames.keep": ok })
+    );
+    expect(res.status).toBe(415);
   });
 
   it("a body route passes the parsed JSON", async () => {

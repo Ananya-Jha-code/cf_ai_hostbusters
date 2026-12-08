@@ -21,7 +21,7 @@ export const HOSTNAME_COLUMNS = `id, hostname, generation, state, version,
   customer_ref, customer_status, routes_to_us, not_routing_since,
   release_after, approved_from, kept_until, inventory_ref,
   inventory_removed_at, consecutive_dns_errors, last_checked_at, check_requested_at, created_at,
-  updated_at`;
+  updated_at, release_failures`;
 
 const HostnameRowSchema = z
   .object({
@@ -43,7 +43,8 @@ const HostnameRowSchema = z
     last_checked_at: nullableTime,
     check_requested_at: nullableTime,
     created_at: time,
-    updated_at: time
+    updated_at: time,
+    release_failures: id
   })
   .transform((r) => ({
     id: r.id,
@@ -64,7 +65,8 @@ const HostnameRowSchema = z
     lastCheckedAt: r.last_checked_at,
     checkRequestedAt: r.check_requested_at,
     createdAt: r.created_at,
-    updatedAt: r.updated_at
+    updatedAt: r.updated_at,
+    releaseFailures: r.release_failures
   }));
 
 export type HostnameRow = z.output<typeof HostnameRowSchema>;
@@ -114,7 +116,7 @@ export function parseCheckRow(raw: unknown): CheckRow {
 }
 
 export const EVENT_COLUMNS = `id, hostname_id, generation, from_state,
-  to_state, actor, reason, check_id, at`;
+  to_state, actor, reason, check_id, kept_until, at`;
 
 const EventRowSchema = z
   .object({
@@ -126,6 +128,7 @@ const EventRowSchema = z
     actor: ActorSchema,
     reason: z.string(),
     check_id: id.nullable(),
+    kept_until: nullableTime,
     at: time
   })
   .transform((r) => ({
@@ -137,6 +140,7 @@ const EventRowSchema = z
     actor: r.actor,
     reason: r.reason,
     checkId: r.check_id,
+    keptUntil: r.kept_until,
     at: r.at
   }));
 

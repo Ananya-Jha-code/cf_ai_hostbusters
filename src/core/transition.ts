@@ -20,6 +20,8 @@ export interface RowSnapshot extends Expected {
   approvedFrom: State | null;
   releaseAfter: number | null;
   keptUntil: number | null;
+  /** Failed release attempts in a row (§14). */
+  releaseFailures: number;
 }
 
 export interface TransitionContext {
@@ -37,6 +39,7 @@ export interface RowUpdate {
   approvedFrom: State | null;
   releaseAfter: number | null;
   keptUntil: number | null;
+  releaseFailures: number;
 }
 
 /** The `events` row to write in the same transaction; `id` and `hostname_id` are the caller's. */
@@ -47,6 +50,8 @@ export interface EventRow {
   actor: Actor;
   reason: string;
   checkId: number | null;
+  /** The review time, on keep events only. */
+  keptUntil: number | null;
   at: number;
 }
 
@@ -104,6 +109,8 @@ interface Rule {
   approval?: "set" | "keep";
   /** kept_until: set from the context, or cleared (default). */
   kept?: "set";
+  /** release_failures: plus one, kept, or reset to 0 (default). */
+  failures?: "increment" | "keep";
 }
 
 /** DESIGN §7, one entry per row of the table. */
@@ -138,6 +145,15 @@ export const TRANSITIONS: readonly Rule[] = [
     requires: ["checkId"]
   },
   {
+    // Before the in-grace no-op below, which matches the same
+    // (from, to, actor): the fixed reason picks this one.
+    name: "release failed repeatedly",
+    from: ["approved"],
+    to: "approvedFrom",
+    actors: ["system"],
+    reason: "release-failed-repeatedly"
+  },
+  {
     name: "re-check in grace: still releasable",
     from: ["approved"],
     to: RELEASABLE,
@@ -158,7 +174,8 @@ export const TRANSITIONS: readonly Rule[] = [
     actors: ["system"],
     requires: ["checkId"],
     due: "releaseAfter",
-    approval: "keep"
+    approval: "keep",
+    failures: "keep"
   },
   {
     name: "released",
@@ -172,7 +189,8 @@ export const TRANSITIONS: readonly Rule[] = [
     from: ["releasing"],
     to: ["approved"],
     actors: ["system"],
-    approval: "keep"
+    approval: "keep",
+    failures: "increment"
   },
   {
     name: "gone upstream",
@@ -304,6 +322,15 @@ function accept(
     releaseAfter = row?.releaseAfter ?? null;
   }
 
+  const keptUntil = rule.kept === "set" ? (ctx.keptUntil ?? null) : null;
+  const failures = row?.releaseFailures ?? 0;
+  const releaseFailures =
+    rule.failures === "increment"
+      ? failures + 1
+      : rule.failures === "keep"
+        ? failures
+        : 0;
+
   return {
     ok: true,
     noop: false,
@@ -314,7 +341,8 @@ function accept(
       generation,
       approvedFrom,
       releaseAfter,
-      keptUntil: rule.kept === "set" ? (ctx.keptUntil ?? null) : null
+      keptUntil,
+      releaseFailures
     },
     event: {
       generation,
@@ -323,6 +351,7 @@ function accept(
       actor,
       reason: ctx.reason,
       checkId: ctx.checkId ?? null,
+      keptUntil,
       at: ctx.now
     }
   };

@@ -18,10 +18,19 @@ export interface AgentSweep {
   pending: number;
   by_class: SweepView["byClass"];
   halted_reason: string | null;
+  /** §14: rows whose routing went from yes to no in this sweep. */
+  flipped: number;
+}
+
+/** The global chat budget as last seen (Workers Free plan), for the UI's note. */
+export interface AgentChatBudget {
+  exhausted: boolean;
+  resets_at: number;
 }
 
 export interface AgentState {
   change: number;
+  chat_budget: AgentChatBudget | null;
   /** Rows in each state, released included. */
   counts: Record<State, number>;
   total: number;
@@ -39,13 +48,15 @@ export const INITIAL_AGENT_STATE: AgentState = {
   change: 0,
   total: 0,
   counts: zeroCounts(),
-  sweep: null
+  sweep: null,
+  chat_budget: null
 };
 
 export function buildAgentState(
   rows: readonly { state: string; n: number }[],
   sweep: SweepView | null,
-  previousChange: number
+  previousChange: number,
+  chatBudget: AgentChatBudget | null = null
 ): AgentState {
   const counts = zeroCounts();
   let total = 0;
@@ -55,6 +66,7 @@ export function buildAgentState(
   }
   return {
     change: previousChange + 1,
+    chat_budget: chatBudget,
     total,
     counts,
     sweep:
@@ -62,8 +74,9 @@ export function buildAgentState(
         ? null
         : {
             id: sweep.id,
+            // Halted until acknowledged (§14); then it reads as finished.
             status:
-              sweep.haltedReason !== null
+              sweep.haltedReason !== null && sweep.acknowledgedAt === null
                 ? "halted"
                 : sweep.finishedAt === null
                   ? "running"
@@ -75,7 +88,8 @@ export function buildAgentState(
             in_flight: sweep.inFlight,
             pending: sweep.pending,
             by_class: sweep.byClass,
-            halted_reason: sweep.haltedReason
+            halted_reason: sweep.haltedReason,
+            flipped: sweep.flipped
           }
   };
 }

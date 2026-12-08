@@ -157,6 +157,33 @@ const MIGRATIONS: readonly (readonly string[])[] = [
       at INTEGER NOT NULL
     )`,
     `CREATE INDEX chat_turns_at ON chat_turns (at)`
+  ],
+  // 6: the circuit breaker (§14). An item whose check moved the row's
+  // routing from yes to no; the sweep's ETag counter (bumped on halt and
+  // on acknowledge) and acknowledgement; and sweep_events, the audit of
+  // sweep-level changes, written in the transaction of the change. Not
+  // per hostname, so check pruning (§10) never looks at it.
+  [
+    `ALTER TABLE sweep_items ADD COLUMN flipped INTEGER NOT NULL DEFAULT 0 CHECK (flipped IN (0, 1))`,
+    `ALTER TABLE sweeps ADD COLUMN etag_seq INTEGER NOT NULL DEFAULT 0`,
+    `ALTER TABLE sweeps ADD COLUMN acknowledged_at INTEGER`,
+    `CREATE TABLE sweep_events (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      sweep_id INTEGER NOT NULL REFERENCES sweeps (id),
+      kind TEXT NOT NULL CHECK (kind IN ('breaker-tripped', 'acknowledged')),
+      actor TEXT NOT NULL CHECK (actor IN (${ACTORS})),
+      flipped INTEGER NOT NULL,
+      total INTEGER NOT NULL,
+      at INTEGER NOT NULL
+    )`,
+    `CREATE INDEX sweep_events_sweep ON sweep_events (sweep_id, id)`
+  ],
+  // 7: release approval (§7, §14). Failed release attempts in a row, set
+  // only through transition(); and the review time on keep events, which
+  // the CHECK allows on no other event.
+  [
+    `ALTER TABLE hostnames ADD COLUMN release_failures INTEGER NOT NULL DEFAULT 0 CHECK (release_failures >= 0)`,
+    `ALTER TABLE events ADD COLUMN kept_until INTEGER CHECK (kept_until IS NULL OR to_state = 'kept')`
   ]
 ];
 

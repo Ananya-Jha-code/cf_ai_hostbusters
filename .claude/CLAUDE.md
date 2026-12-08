@@ -16,6 +16,7 @@ Instructions for Claude Code working in this repo.
 - After a change: run `npm test` and the type check, show the result, and summarize the diff in a few lines.
 - Keep diffs small and reviewable. No unrelated refactors or formatting changes.
 - Do not add dependencies without asking.
+- Format only with the project's formatter (oxfmt via npm scripts). Never run npx for a tool that isn't in package.json.
 - Do not commit unless I ask. Use clear commit messages that name the milestone and step.
 
 ## Cloudflare APIs

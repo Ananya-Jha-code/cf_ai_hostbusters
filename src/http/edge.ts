@@ -1,6 +1,9 @@
 // The Worker's request pipeline (DESIGN §9, §11, §17). Every request that
 // reaches the Worker comes through here; static assets are served before it.
 //
+// /api/*: the per-IP limit (429), counted before anything else, so probing
+//   unknown paths counts too. Without the binding (it may not exist on the
+//   Workers Free plan) the limit is skipped, with a warning logged once.
 // /api/v1/*: route (404, 405) -> Origin on state-changing methods (403)
 //   -> COOKIE_SECRET present (500) -> visitor: none issues a new one, an
 //   invalid cookie is 401 and cleared -> JSON body where the route has one
@@ -14,7 +17,8 @@
 // Agent routing and the handlers are injected, so the pipeline is unit
 // tested without the SDK.
 
-import { API_MAX_BODY_BYTES } from "../config/limits";
+import { API_MAX_BODY_BYTES, PER_IP_API_LIMIT } from "../config/limits";
+import { clientIp, warnMissingLimiter, type IpRateLimiter } from "./ip-limit";
 import { readJsonBody } from "./body";
 import {
   clearVisitorCookie,
@@ -32,6 +36,8 @@ import { matchRoute, type RouteSpec } from "./router";
 
 export interface EdgeEnv {
   COOKIE_SECRET?: string;
+  /** §17: per-IP limit on /api/*. Declared in wrangler.jsonc. */
+  API_RATE_LIMITER?: IpRateLimiter;
 }
 
 interface ApiRoute extends RouteSpec {
@@ -40,7 +46,7 @@ interface ApiRoute extends RouteSpec {
   body?: true;
 }
 
-/** §11. Release approval and keep arrive in Milestone 4. */
+/** §11. */
 export const API_ROUTES = [
   { name: "session", method: "GET", path: "/api/v1/session" },
   { name: "settings.get", method: "GET", path: "/api/v1/settings" },
@@ -74,8 +80,29 @@ export const API_ROUTES = [
     method: "POST",
     path: "/api/v1/hostnames/{id}/check"
   },
+  {
+    name: "hostnames.approve",
+    method: "PUT",
+    path: "/api/v1/hostnames/{id}/release-approval"
+  },
+  {
+    name: "hostnames.cancel",
+    method: "DELETE",
+    path: "/api/v1/hostnames/{id}/release-approval"
+  },
+  {
+    name: "hostnames.keep",
+    method: "PUT",
+    path: "/api/v1/hostnames/{id}/keep",
+    body: true
+  },
   { name: "sweeps.start", method: "POST", path: "/api/v1/sweeps" },
-  { name: "sweeps.get", method: "GET", path: "/api/v1/sweeps/{id}" }
+  { name: "sweeps.get", method: "GET", path: "/api/v1/sweeps/{id}" },
+  {
+    name: "sweeps.acknowledge",
+    method: "POST",
+    path: "/api/v1/sweeps/{id}/acknowledge"
+  }
 ] as const satisfies readonly ApiRoute[];
 
 export type RouteName =
@@ -89,8 +116,12 @@ export type RouteName =
   | "hostnames.checks"
   | "hostnames.events"
   | "hostnames.check"
+  | "hostnames.approve"
+  | "hostnames.cancel"
+  | "hostnames.keep"
   | "sweeps.start"
-  | "sweeps.get";
+  | "sweeps.get"
+  | "sweeps.acknowledge";
 
 export interface ApiContext {
   request: Request;
@@ -131,6 +162,22 @@ async function handleApi(
   env: EdgeEnv,
   deps: EdgeDeps
 ): Promise<Response> {
+  // §17: per IP, first, so a flood is turned away before any other work.
+  const limiter = env.API_RATE_LIMITER;
+  if (limiter === undefined) warnMissingLimiter("API_RATE_LIMITER");
+  const success =
+    limiter === undefined ||
+    (await limiter.limit({ key: clientIp(request.headers) })).success;
+  if (!success) {
+    return problem(
+      429,
+      "rate-limited",
+      "too many requests from this network; try again in a minute",
+      {},
+      { "retry-after": String(PER_IP_API_LIMIT.period) }
+    );
+  }
+
   const url = new URL(request.url);
   const match = matchRoute(
     API_ROUTES as readonly ApiRoute[],
