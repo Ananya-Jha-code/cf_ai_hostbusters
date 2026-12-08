@@ -6,7 +6,7 @@
 
 ![Demo: load the sample, a drifted row with no Approve, approving an abandoned row, the demo grace period (sped up), the simulated release with its timeline, and a chat question answered from the stored evidence](docs/demo/hostbusters.gif)
 
-**Video (65 s, grace period sped up 8×):** [`docs/demo/hostbusters-demo.mp4`](docs/demo/hostbusters-demo.mp4)
+**Video :** [`docs/demo/hostbusters-demo.mp4`](docs/demo/hostbusters-demo.mp4)
 
 Full design, with every decision and its reason: [`docs/DESIGN.md`](docs/DESIGN.md).
 
