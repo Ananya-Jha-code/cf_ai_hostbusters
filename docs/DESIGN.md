@@ -88,18 +88,22 @@ SweepAgent        Durable Object, one per visitor (extends AIChatAgent)
    |   SQLite: settings, hostnames, checks, events, sweeps (+ chat history)
    |   schedule(): daily sweep, grace timers, reconcile
    |   streamText() with tools  -------------------------> Workers AI (Llama 3.3 70B)
-   |
+   |   evaluate rules, classify, transition (pure functions, in SQLite transactions)
+   |   releaseUpstream / confirmGoneUpstream ------------> Inventory adapter (section 8)
+   |                                                       manual: HostBusters' own table
+   |                                                       cloudflare: Custom Hostnames API
+   |                                                         on one real zone
    |  runWorkflow("CHECK_WORKFLOW", ...)        runWorkflow("RELEASE_WORKFLOW", ...)
-   v                                            v
+   v          ^ RPC                             v          ^ RPC
 CheckWorkflow  (one short run per hostname)   ReleaseWorkflow  (one short run per release)
-   collect evidence --> cloudflare-dns.com       re-check with fresh evidence
-   evaluate rules (pure function)                release through the inventory adapter
-   agent.recordCheck(...)                        verify, then agent.recordRelease(...)
-                         \                      /
-                          Inventory adapter (section 8)
-                          manual: HostBusters' own table
-                          cloudflare: Custom Hostnames API on one real zone
+   collect evidence --> cloudflare-dns.com       prepare, then fresh evidence (no-store)
+   agent.recordCheck(...)                        agent.recordFinalCheck(...)
+                                                 agent.releaseUpstream(...), then
+                                                 agent.confirmGoneUpstream(...)
+                                                 agent.recordRelease(...)
 ```
+
+Workflows only collect evidence and call back into the agent by RPC; the agent evaluates the rules, classifies, changes state and calls the inventory adapter.
 
 | Assignment requirement  | Where it is met                                                                                                |
 | ----------------------- | -------------------------------------------------------------------------------------------------------------- |

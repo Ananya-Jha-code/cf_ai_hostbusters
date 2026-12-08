@@ -1286,3 +1286,8 @@ Commit and stop.
 <status>completed</status>
 <summary>Background command "Run unit and integration tests for current counts" completed (exit code 0)</summary>
 </task-notification>
+
+### 2026-12-08T00:20:51.293Z (session 1be0e0cd)
+
+Fix the DESIGN §5 text diagram so the agent calls the adapter, matching
+the README. Commit and stop.
