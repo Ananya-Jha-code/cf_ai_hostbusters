@@ -4,9 +4,9 @@
 
 **Live:** https://cf-ai-hostbusters.ananyajha.workers.dev (click **Load sample data**)
 
-![Demo: load the sample, a drifted row with no Approve, approving an abandoned row, the demo grace period (sped up), and the simulated release with its timeline](docs/demo/hostbusters.gif)
+![Demo: load the sample, a drifted row with no Approve, approving an abandoned row, the demo grace period (sped up), the simulated release with its timeline, and a chat question answered from the stored evidence](docs/demo/hostbusters.gif)
 
-The 48-second recording is [`docs/demo/hostbusters-demo.mp4`](docs/demo/hostbusters-demo.mp4); the 60-second grace period is sped up 8 times, and a caption says so. It was recorded with the chat step skipped because the day's Workers AI quota was spent; `npm run demo:record` records it again, chat included.
+The 65-second recording is [`docs/demo/hostbusters-demo.mp4`](docs/demo/hostbusters-demo.mp4); the 60-second grace period is sped up 8 times, and a caption says so. It ends with one chat question, "Why is github.com drifted?": the agent calls `get_hostname` and answers with the stored finding code. `npm run demo:record` records it again (`HB_DEMO_SKIP_CHAT=1` leaves out the chat step).
 
 ## The problem
 

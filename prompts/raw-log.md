@@ -1200,3 +1200,14 @@ D3. README rewrite (as specified earlier: pitch, live link, GIF, problem
 D4. Bring PROMPTS.md up to date, marking sections for me to rewrite in
     my own words. Commit and stop.
 </pasted_content id="0656">
+
+### 2026-12-08T00:03:43.244Z (session 1be0e0cd)
+
+<pasted_content id="0656">
+Workers AI quota has reset and a live chat turn works. Re-run the demo
+recording against the live URL with the chat step included, in a fresh
+browser context so it starts with an empty sandbox. Regenerate
+docs/demo/hostbusters-demo.mp4 and docs/demo/hostbusters.gif, and update
+the README if anything about the chat part changed. Run it once only;
+don't retry the chat step if it fails, tell me instead. Commit and stop.
+</pasted_content id="0656">
